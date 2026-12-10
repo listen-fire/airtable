@@ -27,6 +27,12 @@
 # a tag whose component the registry already has, when staging on npm failed.
 # LF_SKIP_NPM=1 publishes the component and stages nothing on npm.
 # The listen-fire that publishes is programs.json's newest, or LF_PROGRAMS.
+# The registry address is publishTo in the module's package.json. LF_PUBLISH_TO,
+# when set, is given instead: scripts/against-local-engine.sh uses it to publish
+# to a registry on this machine.
+# A published version is not yet listed. The last lines of a run that published
+# say which line to add to the modules list, and that until then the module is
+# added by its address.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -51,6 +57,7 @@ read_module() { node "$root/scripts/read-module.mjs" "$folder" "$1"; }
 version="$(read_module version)"
 module="$(read_module name)"
 package="$(read_module package)"
+publish_to="$(read_module publish-to)"
 component="modules/$name/$(read_module component)"
 # A module marked private in its package.json is not an npm package.
 private="$(read_module private)"
@@ -105,10 +112,22 @@ ways_on() {
 EOF
 }
 
+# The line a person adds to the modules list, as listen-fire printed it, once a run has published.
+listing_line=""
+say_listing() {
+  [ -n "$listing_line" ] || return 0
+  cat <<EOF
+
+$module $version is published, and it is not in the modules list yet. To list it, add this line to "versions" in the module's entry in the modules list, https://github.com/listen-fire/modules. It is the checksum of the release, which covers the module's file and its manifest.
+$listing_line
+Until it is listed, a project adds it by its address: listen-fire add $publish_to@$version
+EOF
+}
+
 # The checksum of the file the registry holds for this version, read the way a project reads it: listen-fire add in a scratch project, then its lf.lock.
 registry_checksum() {
   mkdir "$scratch/read-back"
-  (cd "$scratch/read-back" && "$program" init project && cd project && "$program" add "$module@$version" --yes) >"$scratch/read-back.log" 2>&1 || return 1
+  (cd "$scratch/read-back" && "$program" init project && cd project && "$program" add "$publish_to@$version" --yes) >"$scratch/read-back.log" 2>&1 || return 1
   node -e '
     const [file, name, version] = process.argv.slice(1);
     const entry = JSON.parse(require("node:fs").readFileSync(file, "utf8")).modules?.[name];
@@ -125,11 +144,13 @@ if [ "$npm_only" = true ]; then
   echo "Nothing is published to the registry (--npm-only). The registry's component came from an earlier build of this source; two builds of one source do not give the same file, so npm's file and the registry's differ."
 else
   step "publish to the registry, with listen-fire $newest"
-  if "$program" modules publish "modules/$name" --json >"$scratch/publish.json"; then
-    read -r address checksum <<<"$(node -p 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); `${r.address} ${r.checksum}`' "$scratch/publish.json")"
+  if "$program" modules publish "modules/$name" --to "$publish_to" --json >"$scratch/publish.json"; then
+    read -r address checksum digest <<<"$(node -p 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); `${r.address} ${r.checksum} ${r.digest}`' "$scratch/publish.json")"
     [ "$checksum" = "$tested" ] || { echo "Expected listen-fire to publish the file the check tested, $tested; it published $checksum." >&2; exit 1; }
     echo "published $module $version to $address"
     echo "checksum $checksum, the file the check tested"
+    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Expected listen-fire modules publish --json to give digest, the checksum of the release, as sha256: and 64 lower case hex digits; found \"$digest\"." >&2; exit 1; }
+    listing_line="\"$version\": \"$digest\""
   else
     read_field() { node -p 'try { JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]] ?? "" } catch { "" }' "$scratch/publish.json" "$1"; }
     error="$(read_field error)"
@@ -151,7 +172,7 @@ else
     if ! held="$(registry_checksum)"; then
       cat "$scratch/read-back.log" >&2
       echo "" >&2
-      echo "The registry already has $module $version. Expected listen-fire add $module@$version to read the file the registry holds, to compare it with the tested one; it could not (its output is above). A published version is never replaced, so this run stops." >&2
+      echo "The registry already has $module $version. Expected listen-fire add $publish_to@$version to read the file the registry holds, to compare it with the tested one; it could not (its output is above). A published version is never replaced, so this run stops." >&2
       ways_on
       exit 1
     fi
@@ -167,10 +188,12 @@ fi
 
 if [ "$private" = true ]; then
   echo "Nothing is staged on npm: modules/$name/package.json says \"private\": true."
+  say_listing
   exit 0
 fi
 if [ "${LF_SKIP_NPM:-}" = "1" ]; then
   echo "Nothing is staged on npm (LF_SKIP_NPM=1)."
+  say_listing
   exit 0
 fi
 
@@ -189,3 +212,4 @@ if ! (cd "$scratch" && npm stage publish "$tarball" --access public --tag "$npm_
   exit 1
 fi
 echo "Staged $package $version on npm. A maintainer approves it on npmjs.com before it is published."
+say_listing

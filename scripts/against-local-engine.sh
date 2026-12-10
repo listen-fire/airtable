@@ -5,8 +5,10 @@
 # tarball loaded in Node, its publish from a version tag
 # (scripts/publish-module.sh --checked, npm left out) to the engine's fake
 # registry from a copy that holds only the files the check tested, as
-# publish.yml's publish job does, the same tag again, and `listen-fire add`
-# and `check` in a new project.
+# publish.yml's publish job does, the same tag again, and `listen-fire add` of
+# the published address and `check` in a new project. The publish goes to the
+# fake registry because the script sets LF_PUBLISH_TO, which
+# scripts/publish-module.sh uses in place of the module's publishTo.
 #
 #   LF_PROGRAMS=<listen-fire built from the engine checkout> scripts/against-local-engine.sh <engine checkout> <tarball folder>
 #
@@ -147,13 +149,14 @@ done
 [ -n "$address" ] || { cat "$scratch/registry.log" >&2; echo "The fake registry did not listen within 30 seconds." >&2; exit 1; }
 echo "listening $address"
 port="${address##*:}"
-export LF_REGISTRY_BASE="$address/listen-fire/modules"
 export "LF_REGISTRY_TOKEN_127_0_0_1___$port=$password"
 
 for module in "${modules[@]}"; do
   name="$(read_module "$module" name)"
   version="$(read_module "$module" version)"
   component="modules/$module/$(read_module "$module" component)"
+  # The module's publishTo is its real address; the publish scripts publish here instead, to the fake registry.
+  export LF_PUBLISH_TO="$address/listen-fire/modules/$module"
   read -r tested _ <"$scratch/repo/.checked/$module.sha256"
   step "6. $module: a tag for another version, or for another module, is refused"
   for case in "$module-v0.0.0-wrong|Expected the tag $module-v$version" "not-$module-v$version|Expected a tag for modules/$module"; do
@@ -175,7 +178,10 @@ for module in "${modules[@]}"; do
   cp "$scratch/repo/$component" "$job/$component"
   [ ! -e "$job/node_modules" ] || { echo "Expected no node_modules in $job, as in the publish job; found one." >&2; exit 1; }
   step "6. $module: publish the checked files from the tag $module-v$version to the fake registry, npm left out"
-  (cd "$job" && GITHUB_REF_NAME="$module-v$version" LF_SKIP_NPM=1 scripts/publish-module.sh --checked "modules/$module")
+  (cd "$job" && GITHUB_REF_NAME="$module-v$version" LF_SKIP_NPM=1 scripts/publish-module.sh --checked "modules/$module") | tee "$scratch/published.out"
+  listed="$(sed -n "s/^\"$version\": \"\(sha256:[0-9a-f]\{64\}\)\"\$/\1/p" "$scratch/published.out")"
+  [ -n "$listed" ] || { echo "Expected the publish to end with the line to add to the modules list, \"$version\": \"sha256:…\"; found none." >&2; exit 1; }
+  grep -qF "Until it is listed, a project adds it by its address: listen-fire add $LF_PUBLISH_TO@$version" "$scratch/published.out" || { echo "Expected the publish to say that until it is listed, the module is added by its address; it did not." >&2; exit 1; }
   step "6. $module: the same tag again, as a rerun of the same run, finds the tested file in the registry and goes on to npm"
   (cd "$job" && GITHUB_REF_NAME="$module-v$version" LF_SKIP_NPM=1 scripts/publish-module.sh --checked "modules/$module") >"$scratch/again.out" 2>&1 || { cat "$scratch/again.out" >&2; echo "Expected the same tag again, with the same checked files, to go on to npm; it stopped." >&2; exit 1; }
   grep -qF "the file this run's check tested. An earlier attempt of this run published it" "$scratch/again.out" || { cat "$scratch/again.out" >&2; echo "Expected the same tag again to say the registry holds the file this run's check tested; it did not." >&2; exit 1; }
@@ -206,10 +212,13 @@ for module in "${modules[@]}"; do
   rm -rf "$scratch/project"
   mkdir "$scratch/project"
   (cd "$scratch/project" && "$lf" init proj)
-  (cd "$scratch/project/proj" && "$lf" add "$name" --yes && "$lf" check)
+  (cd "$scratch/project/proj" && "$lf" add "$LF_PUBLISH_TO@$version" --yes && "$lf" check)
   pinned="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).modules[process.argv[2]]?.checksum' "$scratch/project/proj/lf.lock" "$name")"
   [ "$pinned" = "$tested" ] || { echo "Expected lf.lock to pin the file the check tested, $tested; it pins $pinned." >&2; exit 1; }
   echo "lf.lock pins $name at $pinned, the file the check tested"
+  digest="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).modules[process.argv[2]]?.digest' "$scratch/project/proj/lf.lock" "$name")"
+  [ "$digest" = "$listed" ] || { echo "Expected the line the publish printed for the modules list to be the release lf.lock pins, $digest; it printed $listed." >&2; exit 1; }
+  echo "the line for the modules list is the release lf.lock pins, $listed"
 done
 
 step "every step passed"

@@ -27,7 +27,7 @@ name="$(basename "$folder")"
 [ "$folder" = "$root/modules/$name" ] && [ -f "$folder/package.json" ] || { echo "Expected a module folder with a package.json in $root/modules; found $1." >&2; exit 1; }
 source "$root/scripts/program.sh"
 read_module() { node "$root/scripts/read-module.mjs" "$folder" "$1"; }
-# The tag that publishes a module names its folder, and its registry address comes from lf.name, so the two must agree.
+# The tag that publishes a module names its folder, and the program reads lf.name from the module, so the two must agree.
 lf_name="$(read_module name)"
 [ "$lf_name" = "@lf/$name" ] || { echo "Expected modules/$name/package.json to give lf.name \"@lf/$name\"; found \"$lf_name\"." >&2; exit 1; }
 component="modules/$name/$(read_module component)"
@@ -74,7 +74,7 @@ releases="$(node scripts/programs.mjs "modules/$name")"
 echo "$releases"
 
 step "modules publish --dry-run, with listen-fire $newest"
-"$newest_program" modules publish "modules/$name" --dry-run
+"$newest_program" modules publish "modules/$name" --dry-run --to "$(read_module publish-to)"
 
 while read -r release _ <&3; do
   step "modules test, with listen-fire $release"

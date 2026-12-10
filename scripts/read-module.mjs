@@ -13,6 +13,9 @@
 //   component   lf.component, a .wasm file directly in dist/
 //   private     true when package.json says "private": true, else false
 //   npm-tag     publishConfig.tag, else latest
+//   publish-to  publishTo, the registry address the component is published to;
+//               LF_PUBLISH_TO, when set, is given instead, so that a proof can
+//               publish to a registry on this machine without editing package.json
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +28,7 @@ const fail = (message) => {
 
 const [given, field] = process.argv.slice(2);
 if (given === undefined || field === undefined) {
-  console.error('usage: node scripts/read-module.mjs <module folder> <name|version|package|component|private|npm-tag>');
+  console.error('usage: node scripts/read-module.mjs <module folder> <name|version|package|component|private|npm-tag|publish-to>');
   process.exit(2);
 }
 // Both sides as real paths: a shell's path can pass through a link, as macOS's /var does to /private/var.
@@ -70,6 +73,16 @@ switch (field) {
   case 'npm-tag':
     console.log(text(manifest.publishConfig?.tag ?? 'latest', 'publishConfig.tag'));
     break;
+  case 'publish-to': {
+    const given = process.env.LF_PUBLISH_TO ?? '';
+    const source = given === '' ? `${where} to give publishTo` : 'LF_PUBLISH_TO';
+    const address = given === '' ? text(manifest.publishTo, 'publishTo') : text(given, 'LF_PUBLISH_TO');
+    if (!/^[A-Za-z0-9]\S*$/.test(address)) {
+      fail(`Expected ${source} as a registry address such as ghcr.io/acme/weather, with no spaces; found ${JSON.stringify(address)}.`);
+    }
+    console.log(address);
+    break;
+  }
   default:
-    fail(`Expected a field: name, version, package, component, private or npm-tag; found ${JSON.stringify(field)}.`);
+    fail(`Expected a field: name, version, package, component, private, npm-tag or publish-to; found ${JSON.stringify(field)}.`);
 }

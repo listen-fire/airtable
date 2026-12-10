@@ -1,14 +1,17 @@
 # Contributing
 
-You want to fix one of these modules, or add a module for a system listen-fire cannot reach yet. [Writing a module](https://github.com/listen-fire/listen-fire/blob/main/docs/writing-a-module.md) shows you how to write a small module and use it in a program. This repository already has the setup that page has you make by hand, so this page says only what is different here.
+You want to fix the Airtable module, which lives in this repository. [Writing a module](https://github.com/listen-fire/listen-fire/blob/main/docs/writing-a-module.md) shows you how to write a small module and use it in a program. This repository already has the setup that page has you make by hand, so this page says only what is different here.
+
+A module for another system lives in its author's own repository, and is found by name through [the modules list](https://github.com/listen-fire/modules). [Get it listed](https://github.com/listen-fire/listen-fire/blob/main/docs/writing-a-module.md#get-it-listed) says how to list one.
 
 You need Node 24.23.0, the version `.nvmrc` names. It comes with corepack, which runs the pnpm version this repository names.
 
-## A module's folder
+## The module's folder
 
-Each module is a folder in `modules/`, and its name is `@lf/` followed by the folder's name. Airtable's folder holds:
+The module is the folder `modules/airtable`. The scripts here take any folder in `modules/` and require its `lf.name` to be `@lf/` followed by the folder's name. Airtable's folder holds:
 
 - `package.json`. `lf.name` is `@lf/airtable`, and `lf.component`, `lf.reaches` and `lf.kit` are as the page on writing a module describes them. Airtable's `lf.kit` also says how the module signs in, what a program connects it with, and how Airtable asks a caller to slow down. [The section on `lf.kit` in the adapter protocol](https://github.com/listen-fire/listen-fire/blob/main/docs/contracts/adapter-protocol.md#what-you-declare-lfkit) lists every key.
+- `package.json` also has `publishTo`, the registry address the module is published to: `ghcr.io/listen-fire/modules/airtable`. `publishTo` is a field of this repository's scripts. listen-fire does not read it. The scripts give it to `listen-fire modules publish --to`, which always needs an address.
 - `component.ts`, where the WebAssembly build starts. Run `corepack pnpm build:component` in the module's folder to build it, with the files it imports, into `dist/airtable.wasm`.
 - `__test__/serve_fake.cjs`, a fake Airtable: a server on your machine that answers as Airtable does. `listen-fire modules test` starts it.
 - `kit-writes/`, the programs `listen-fire modules test` runs to create records.
@@ -53,11 +56,13 @@ To test the modules here with listen-fire packages that are not released yet, bu
 LF_PROGRAMS=<checkout>/target/debug/listen-fire scripts/against-local-engine.sh <checkout> <empty folder>
 ```
 
-It packs listen-fire's packages from your checkout into the empty folder and installs them in a copy of this repository. It runs every check on each module, loads its npm package in Node, publishes it to a fake registry, and adds it to a new project, all with the listen-fire that `LF_PROGRAMS` names. It fetches nothing, so every other package must already be on your machine, in pnpm's store and its cache.
+It packs listen-fire's packages from your checkout into the empty folder and installs them in a copy of this repository. It runs every check on the module, loads its npm package in Node, publishes it to a fake registry, and adds it by its address to a new project, all with the listen-fire that `LF_PROGRAMS` names.
+
+The script publishes to the fake registry by setting `LF_PUBLISH_TO`. When it is set, `scripts/publish-module.sh` publishes to that address instead of `publishTo`. Use it the same way to publish to a registry of your own while you try the scripts. It fetches nothing, so every other package must already be on your machine, in pnpm's store and its cache.
 
 ## Send a change
 
-A fix or a new module is a pull request to this repository. When you open a pull request, GitHub checks each module it changes. A change outside `modules/`, such as to `programs.json` or a script, checks every module. A change to a Markdown file outside `modules/`, such as this guide, checks none.
+A fix is a pull request to this repository. When you open a pull request, GitHub checks each module it changes. A change outside `modules/`, such as to `programs.json` or a script, checks every module. A change to a Markdown file outside `modules/`, such as this guide, checks none.
 
 ## Releases
 
@@ -66,3 +71,19 @@ A maintainer releases a module. They raise `version` in its `package.json`, merg
 The file published is the file the check tested.
 
 A published version is never replaced. To change a module after its release, release a new version.
+
+## Get a release listed
+
+A release is addable by name only when the modules list records it. The publish prints the line to add as its last lines, and the log of the publish job on GitHub holds them:
+
+```
+"0.14.1": "sha256:<checksum of the release>"
+```
+
+That is the checksum of the release, which covers the module's file and its manifest, as `listen-fire modules publish` printed it, and `--json` holds it as `digest`. Add the line to `versions` in `list/@lf/airtable.json` in [the modules list](https://github.com/listen-fire/modules) with a pull request, newest first. The guide's section [Get it listed](https://github.com/listen-fire/listen-fire/blob/main/docs/writing-a-module.md#get-it-listed) describes the pull request and what reviewers look at.
+
+Until the release is listed, a project adds it by its address:
+
+```
+listen-fire add ghcr.io/listen-fire/modules/airtable@0.14.1
+```

@@ -1,11 +1,19 @@
-# listen-fire modules
+# listen-fire module for Airtable
 
-You connect a listen-fire program to a system you use, such as Airtable, through a module. This repository holds the modules listen-fire publishes, one folder each in `modules/`.
+You connect a listen-fire program to Airtable through this module. This repository is where the module lives: its code is in `modules/airtable`.
 
-Each module is named after its folder: `modules/airtable` is `@lf/airtable`. It is published as a WebAssembly file to GitHub's container registry, at `ghcr.io/listen-fire/modules/` followed by the folder's name. To see the address before anything is published, build the module with `corepack pnpm build:component` in its folder, then run this from the root folder:
+In a listen-fire project, add it by name:
 
 ```
-$ listen-fire modules publish modules/airtable --dry-run
+listen-fire add @lf/airtable
+```
+
+`add` finds the module in [the modules list](https://github.com/listen-fire/modules), which records where each module is published and the checksum of every release. A release the list does not record yet is added by its address, such as `listen-fire add ghcr.io/listen-fire/modules/airtable@0.14.0`.
+
+The module is published as a WebAssembly file to GitHub's container registry, at `ghcr.io/listen-fire/modules/airtable`. This is `publishTo` in `modules/airtable/package.json`. To see what a publish would do before anything is published, build the module with `corepack pnpm build:component` in its folder, then run this from the root folder:
+
+```
+$ listen-fire modules publish modules/airtable --dry-run --to ghcr.io/listen-fire/modules/airtable
 @lf/airtable 0.14.0, to ghcr.io/listen-fire/modules/airtable
 It runs inside listen-fire as a WebAssembly module. It needs adapter protocol 2.6.
 It may send requests to: api.airtable.com
@@ -13,6 +21,6 @@ Its file is 20.1 MB, checksum sha256:<first 12 hex characters>.
 Nothing was published (--dry-run).
 ```
 
-A module can also be an npm package, for software that loads modules in Node, such as listen-fire's hosted platform. Airtable's npm package is `@listen-fire/airtable`.
+The module is also an npm package, for software that loads modules in Node, such as listen-fire's hosted platform. The npm package is `@listen-fire/airtable`.
 
-To fix a module or add one, read [CONTRIBUTING.md](CONTRIBUTING.md).
+A release becomes addable by name when its line is in the modules list. [CONTRIBUTING.md](CONTRIBUTING.md) says how, and how to fix the module.
