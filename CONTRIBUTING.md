@@ -19,7 +19,7 @@ The module is the folder `modules/airtable`. The scripts here work on a folder u
 - `tsconfig.build.json`, the settings for building the npm package into `dist/`, beside the WebAssembly file.
 - `CHANGELOG.md`, what each version changed.
 
-Airtable is an npm package. The scripts also read a `"private": true` in a `package.json` as a module with no npm package, which needs no `tsconfig.build.json` and no `build:npm` script, but Airtable does not say it.
+Airtable is an npm package.
 
 Here you install the module kit and listen-fire's other packages from npm, as any module author does. Import them by their published names, such as `@listen-fire/module-kit/define`, as the page on writing a module does.
 
@@ -44,7 +44,7 @@ LF_PROGRAMS=/path/to/listen-fire corepack pnpm check modules/airtable
 Projects run different versions of listen-fire, so Airtable is tested with two releases, both from `programs.json`:
 
 - `newest`, the newest release.
-- The oldest release the check can use. The adapter protocol is the set of messages between listen-fire and a module, and a module states the version it needs, and Airtable needs 2.6. `minors` lists the first release that speaks each version. The check uses that release, or `tooling` when `tooling` is later, because `tooling` is the first release with every command the check runs: `modules show`, `modules publish` and `modules test`.
+- The oldest release the check can use. The adapter protocol is the set of messages between listen-fire and a module, and a module states the version it needs. Airtable needs 2.6. `minors` lists the first release that speaks each version. The check uses that release, or `tooling` when `tooling` is later, because `tooling` is the first release with every command the check runs: `modules show`, `modules publish` and `modules test`.
 
 A project can run a module with any release that speaks the version the module states. Testing with the oldest of those releases catches a module that works only with the newest.
 

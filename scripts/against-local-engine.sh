@@ -181,6 +181,11 @@ for module in "${modules[@]}"; do
   (cd "$job" && GITHUB_REF_NAME="$module-v$version" LF_SKIP_NPM=1 scripts/publish-module.sh --checked "modules/$module") | tee "$scratch/published.out"
   listed="$(sed -n "s/^\"$version\": \"\(sha256:[0-9a-f]\{64\}\)\"\$/\1/p" "$scratch/published.out" | sort -u)"
   [ -n "$listed" ] || { echo "Expected the publish to end with the line to add to the modules list, \"$version\": \"sha256:…\"; found none." >&2; exit 1; }
+  # LF_SKIP_NPM ends the run at "Nothing is staged on npm", so that line stands for the npm step's start: the line for the list must come before it, or a failing npm step would leave the person without it.
+  listed_at="$(grep -n "^\"$version\": \"sha256:" "$scratch/published.out" | head -1 | cut -d: -f1)"
+  npm_at="$(grep -n "^Nothing is staged on npm" "$scratch/published.out" | head -1 | cut -d: -f1)"
+  { [ -n "$listed_at" ] && [ -n "$npm_at" ] && [ "$listed_at" -lt "$npm_at" ]; } || { cat "$scratch/published.out" >&2; echo "Expected the line for the modules list before the npm step's first line, at output line $npm_at; found it first at line \"$listed_at\"." >&2; exit 1; }
+  echo "the line for the modules list comes before the npm step, at output line $listed_at"
   grep -qF "Until it is listed, a project adds it by its address: listen-fire add $LF_PUBLISH_TO@$version" "$scratch/published.out" || { echo "Expected the publish to say that until it is listed, the module is added by its address; it did not." >&2; exit 1; }
   step "6. $module: the same tag again, as a rerun of the same run, finds the tested file in the registry and goes on to npm"
   (cd "$job" && GITHUB_REF_NAME="$module-v$version" LF_SKIP_NPM=1 scripts/publish-module.sh --checked "modules/$module") >"$scratch/again.out" 2>&1 || { cat "$scratch/again.out" >&2; echo "Expected the same tag again, with the same checked files, to go on to npm; it stopped." >&2; exit 1; }
@@ -195,7 +200,7 @@ for module in "${modules[@]}"; do
     exit 1
   fi
   grep -qF "Expected no LF_PUBLISH_TO in GitHub Actions" "$scratch/refused.err" || { cat "$scratch/refused.err" >&2; echo "Expected the refusal to say that GitHub Actions takes no LF_PUBLISH_TO; it did not." >&2; exit 1; }
-  grep -qF "Publishing to $LF_PUBLISH_TO (LF_PUBLISH_TO), not to ghcr.io/listen-fire/modules/$module" "$scratch/again.out" || { cat "$scratch/again.out" >&2; echo "Expected a publish with LF_PUBLISH_TO set, outside GitHub Actions, to say where it publishes and what publishTo says; it did not." >&2; exit 1; }
+  grep -qF "Publishing to \"$LF_PUBLISH_TO\" (LF_PUBLISH_TO), not to \"ghcr.io/listen-fire/modules/$module\"" "$scratch/again.out" || { cat "$scratch/again.out" >&2; echo "Expected a publish with LF_PUBLISH_TO set, outside GitHub Actions, to say where it publishes and what publishTo says; it did not." >&2; exit 1; }
   echo "a publish with LF_PUBLISH_TO set says where it publishes and what publishTo says"
   step "6. $module: the same tag again, from another build, stops"
   other="$scratch/publish-other-$module"

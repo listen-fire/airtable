@@ -1,6 +1,6 @@
-// The one jest setup every module's `jest.config.cjs` builds on:
+// The one jest setup that a module's `jest.config.cjs` builds on, as Airtable's does:
 // `module.exports = require('../../jest.config.base.cjs')(__dirname, overrides?)`.
-// Jest and ts-jest are the root install's, so no module carries its own.
+// Jest and ts-jest are the root install's, so a module carries none of its own.
 // Transpile only: types are owned by `pnpm code:type-check`.
 const path = require('path');
 

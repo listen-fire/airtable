@@ -35,7 +35,8 @@
 # to add to the modules list and that until then the module is added by its
 # address. It says so right then, before npm, and again as its last lines.
 # LF_PUBLISH_TO is refused in GitHub Actions; elsewhere the script says, before
-# it sends anything, where it publishes and what publishTo says.
+# it sends anything, where it publishes and what publishTo says (not under
+# --npm-only, which sends nothing to the registry).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -61,8 +62,13 @@ version="$(read_module version)"
 module="$(read_module name)"
 package="$(read_module package)"
 publish_to="$(read_module publish-to)"
-if [ -n "${LF_PUBLISH_TO:-}" ]; then
-  echo "Publishing to $publish_to (LF_PUBLISH_TO), not to $(env -u LF_PUBLISH_TO node "$root/scripts/read-module.mjs" "$folder" publish-to), which is publishTo in modules/$name/package.json." >&2
+# Text from outside (an address from the environment or a package.json) is shown as a JSON string, so a control character in it cannot drive the terminal.
+shown() { node -p 'JSON.stringify(process.argv[1])' "$1"; }
+# Under --npm-only nothing goes to the registry, so there is no address to announce.
+if [ -n "${LF_PUBLISH_TO:-}" ] && [ "$npm_only" = false ]; then
+  # Its own statement, so that a failed read stops the script with the reader's message.
+  declared="$(env -u LF_PUBLISH_TO node "$root/scripts/read-module.mjs" "$folder" publish-to)"
+  echo "Publishing to $(shown "$publish_to") (LF_PUBLISH_TO), not to $(shown "$declared"), which is publishTo in modules/$name/package.json." >&2
 fi
 component="modules/$name/$(read_module component)"
 # A module marked private in its package.json is not an npm package.
@@ -179,7 +185,7 @@ else
     if ! read_back="$(registry_checksum)"; then
       cat "$scratch/read-back.log" >&2
       echo "" >&2
-      echo "The registry already has $module $version. Expected listen-fire add $publish_to@$version to read the file the registry holds, to compare it with the tested one; it could not (its output is above). A published version is never replaced, so this run stops." >&2
+      echo "The registry already has $module $version. Expected listen-fire add $publish_to@$version to give the file the registry holds and the checksum of its release, to compare the file with the tested one. It could not: either the file could not be read back, or the lock entry holds no checksum of the release (its output is above). A published version is never replaced, so this run stops." >&2
       ways_on
       exit 1
     fi
