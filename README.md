@@ -2,13 +2,13 @@
 
 You connect a listen-fire program to Airtable through this module. This repository is where the module lives: its code is in `modules/airtable`.
 
-In a listen-fire project, add it by name:
+In a listen-fire project, add it by name once the modules list has its entry. Until then, add it by its address, `listen-fire add ghcr.io/listen-fire/modules/airtable@0.14.0`. By name:
 
 ```
 listen-fire add @lf/airtable
 ```
 
-`add` finds the module in [the modules list](https://github.com/listen-fire/modules), which records where each module is published and the checksum of every release. A release the list does not record yet is added by its address, such as `listen-fire add ghcr.io/listen-fire/modules/airtable@0.14.0`.
+`add` finds the module in [the modules list](https://github.com/listen-fire/modules), which records where each module is published and the checksum of every release. A release the list does not record yet is added by its address, as above.
 
 The module is published as a WebAssembly file to GitHub's container registry, at `ghcr.io/listen-fire/modules/airtable`. This is `publishTo` in `modules/airtable/package.json`. To see what a publish would do before anything is published, build the module with `corepack pnpm build:component` in its folder, then run this from the root folder:
 

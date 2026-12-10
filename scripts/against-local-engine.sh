@@ -179,13 +179,24 @@ for module in "${modules[@]}"; do
   [ ! -e "$job/node_modules" ] || { echo "Expected no node_modules in $job, as in the publish job; found one." >&2; exit 1; }
   step "6. $module: publish the checked files from the tag $module-v$version to the fake registry, npm left out"
   (cd "$job" && GITHUB_REF_NAME="$module-v$version" LF_SKIP_NPM=1 scripts/publish-module.sh --checked "modules/$module") | tee "$scratch/published.out"
-  listed="$(sed -n "s/^\"$version\": \"\(sha256:[0-9a-f]\{64\}\)\"\$/\1/p" "$scratch/published.out")"
+  listed="$(sed -n "s/^\"$version\": \"\(sha256:[0-9a-f]\{64\}\)\"\$/\1/p" "$scratch/published.out" | sort -u)"
   [ -n "$listed" ] || { echo "Expected the publish to end with the line to add to the modules list, \"$version\": \"sha256:…\"; found none." >&2; exit 1; }
   grep -qF "Until it is listed, a project adds it by its address: listen-fire add $LF_PUBLISH_TO@$version" "$scratch/published.out" || { echo "Expected the publish to say that until it is listed, the module is added by its address; it did not." >&2; exit 1; }
   step "6. $module: the same tag again, as a rerun of the same run, finds the tested file in the registry and goes on to npm"
   (cd "$job" && GITHUB_REF_NAME="$module-v$version" LF_SKIP_NPM=1 scripts/publish-module.sh --checked "modules/$module") >"$scratch/again.out" 2>&1 || { cat "$scratch/again.out" >&2; echo "Expected the same tag again, with the same checked files, to go on to npm; it stopped." >&2; exit 1; }
   grep -qF "the file this run's check tested. An earlier attempt of this run published it" "$scratch/again.out" || { cat "$scratch/again.out" >&2; echo "Expected the same tag again to say the registry holds the file this run's check tested; it did not." >&2; exit 1; }
   tail -3 "$scratch/again.out"
+  listed_again="$(sed -n "s/^\"$version\": \"\(sha256:[0-9a-f]\{64\}\)\"\$/\1/p" "$scratch/again.out" | sort -u)"
+  [ "$listed_again" = "$listed" ] || { cat "$scratch/again.out" >&2; echo "Expected the rerun to print the same line for the modules list as the first run, \"$version\": \"$listed\"; it printed \"$listed_again\"." >&2; exit 1; }
+  echo "the rerun prints the line the first run printed, $listed_again"
+  step "6. $module: LF_PUBLISH_TO is refused in GitHub Actions, and announced outside it"
+  if (cd "$job" && GITHUB_ACTIONS=true node scripts/read-module.mjs "modules/$module" publish-to) >"$scratch/refused.out" 2>"$scratch/refused.err"; then
+    echo "Expected read-module.mjs to refuse LF_PUBLISH_TO in GitHub Actions; it printed $(cat "$scratch/refused.out")." >&2
+    exit 1
+  fi
+  grep -qF "Expected no LF_PUBLISH_TO in GitHub Actions" "$scratch/refused.err" || { cat "$scratch/refused.err" >&2; echo "Expected the refusal to say that GitHub Actions takes no LF_PUBLISH_TO; it did not." >&2; exit 1; }
+  grep -qF "Publishing to $LF_PUBLISH_TO (LF_PUBLISH_TO), not to ghcr.io/listen-fire/modules/$module" "$scratch/again.out" || { cat "$scratch/again.out" >&2; echo "Expected a publish with LF_PUBLISH_TO set, outside GitHub Actions, to say where it publishes and what publishTo says; it did not." >&2; exit 1; }
+  echo "a publish with LF_PUBLISH_TO set says where it publishes and what publishTo says"
   step "6. $module: the same tag again, from another build, stops"
   other="$scratch/publish-other-$module"
   cp -R "$job" "$other"

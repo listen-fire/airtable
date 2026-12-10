@@ -30,9 +30,12 @@
 # The registry address is publishTo in the module's package.json. LF_PUBLISH_TO,
 # when set, is given instead: scripts/against-local-engine.sh uses it to publish
 # to a registry on this machine.
-# A published version is not yet listed. The last lines of a run that published
-# say which line to add to the modules list, and that until then the module is
-# added by its address.
+# A published version is not yet listed. A run that finds the registry holding
+# the version, by publishing it or by finding it already there, says which line
+# to add to the modules list and that until then the module is added by its
+# address. It says so right then, before npm, and again as its last lines.
+# LF_PUBLISH_TO is refused in GitHub Actions; elsewhere the script says, before
+# it sends anything, where it publishes and what publishTo says.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -58,6 +61,9 @@ version="$(read_module version)"
 module="$(read_module name)"
 package="$(read_module package)"
 publish_to="$(read_module publish-to)"
+if [ -n "${LF_PUBLISH_TO:-}" ]; then
+  echo "Publishing to $publish_to (LF_PUBLISH_TO), not to $(env -u LF_PUBLISH_TO node "$root/scripts/read-module.mjs" "$folder" publish-to), which is publishTo in modules/$name/package.json." >&2
+fi
 component="modules/$name/$(read_module component)"
 # A module marked private in its package.json is not an npm package.
 private="$(read_module private)"
@@ -112,7 +118,7 @@ ways_on() {
 EOF
 }
 
-# The line a person adds to the modules list, as listen-fire printed it, once a run has published.
+# The line a person adds to the modules list, as listen-fire gave it, once the registry is known to hold this release.
 listing_line=""
 say_listing() {
   [ -n "$listing_line" ] || return 0
@@ -124,18 +130,18 @@ Until it is listed, a project adds it by its address: listen-fire add $publish_t
 EOF
 }
 
-# The checksum of the file the registry holds for this version, read the way a project reads it: listen-fire add in a scratch project, then its lf.lock.
+# The checksum of the file the registry holds for this version and the digest of its release, read the way a project reads them: listen-fire add in a scratch project, then its lf.lock.
 registry_checksum() {
   mkdir "$scratch/read-back"
   (cd "$scratch/read-back" && "$program" init project && cd project && "$program" add "$publish_to@$version" --yes) >"$scratch/read-back.log" 2>&1 || return 1
   node -e '
     const [file, name, version] = process.argv.slice(1);
     const entry = JSON.parse(require("node:fs").readFileSync(file, "utf8")).modules?.[name];
-    if (entry?.version !== version || typeof entry.checksum !== "string") {
-      console.error(`Expected lf.lock to pin ${name} ${version} with a checksum; found ${JSON.stringify(entry ?? null)}.`);
+    if (entry?.version !== version || typeof entry.checksum !== "string" || !/^sha256:[0-9a-f]{64}$/.test(entry.digest)) {
+      console.error(`Expected lf.lock to pin ${name} ${version} with a checksum and a digest; found ${JSON.stringify(entry ?? null)}.`);
       process.exit(1);
     }
-    console.log(entry.checksum);
+    console.log(`${entry.checksum} ${entry.digest}`);
   ' "$scratch/read-back/project/lf.lock" "$module" "$version" 2>>"$scratch/read-back.log"
 }
 
@@ -151,6 +157,7 @@ else
     echo "checksum $checksum, the file the check tested"
     [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Expected listen-fire modules publish --json to give digest, the checksum of the release, as sha256: and 64 lower case hex digits; found \"$digest\"." >&2; exit 1; }
     listing_line="\"$version\": \"$digest\""
+    say_listing
   else
     read_field() { node -p 'try { JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]] ?? "" } catch { "" }' "$scratch/publish.json" "$1"; }
     error="$(read_field error)"
@@ -169,13 +176,14 @@ else
       exit 1
     fi
     step "the registry already has this version: compare its file with the tested one"
-    if ! held="$(registry_checksum)"; then
+    if ! read_back="$(registry_checksum)"; then
       cat "$scratch/read-back.log" >&2
       echo "" >&2
       echo "The registry already has $module $version. Expected listen-fire add $publish_to@$version to read the file the registry holds, to compare it with the tested one; it could not (its output is above). A published version is never replaced, so this run stops." >&2
       ways_on
       exit 1
     fi
+    read -r held held_digest <<<"$read_back"
     if [ "$held" != "$tested" ]; then
       echo "" >&2
       echo "The registry already has $module $version, and its file is $held. This run's check tested $tested, so the registry's file is another build. A published version is never replaced, so this run stops." >&2
@@ -183,6 +191,8 @@ else
       exit 1
     fi
     echo "The registry already has $module $version, and its file is $held, the file this run's check tested. An earlier attempt of this run published it, so this run goes on to npm."
+    listing_line="\"$version\": \"$held_digest\""
+    say_listing
   fi
 fi
 

@@ -8,8 +8,9 @@ name: publish
 # with their sha256s. Two builds of one source do not give the same file, so
 # nothing builds after the check. The publish job downloads those files,
 # installs none of the module's packages, runs none of its code, and
-# scripts/publish-module.sh --checked publishes the component to
-# ghcr.io/listen-fire/modules/<name> and stages the npm tarball. Staged is not
+# scripts/publish-module.sh --checked publishes the component to the module's
+# publishTo and stages the npm tarball. Once the registry holds the version, the
+# log carries the line to add to the modules list. Staged is not
 # published: a maintainer approves it on npmjs.com. npm authenticates by
 # trusted publishing (this job's OIDC token, in the release environment), so
 # no npm token is stored. Each npm package's trusted publisher names this file

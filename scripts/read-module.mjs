@@ -15,7 +15,8 @@
 //   npm-tag     publishConfig.tag, else latest
 //   publish-to  publishTo, the registry address the component is published to;
 //               LF_PUBLISH_TO, when set, is given instead, so that a proof can
-//               publish to a registry on this machine without editing package.json
+//               publish to a registry on this machine without editing package.json.
+//               Refused in GitHub Actions, where a real publish must go to publishTo.
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +76,9 @@ switch (field) {
     break;
   case 'publish-to': {
     const given = process.env.LF_PUBLISH_TO ?? '';
+    if (given !== '' && (process.env.GITHUB_ACTIONS ?? '') !== '') {
+      fail(`Expected no LF_PUBLISH_TO in GitHub Actions, which publishes to publishTo; found LF_PUBLISH_TO=${JSON.stringify(given)}. Unset it. The address is publishTo in ${where}.`);
+    }
     const source = given === '' ? `${where} to give publishTo` : 'LF_PUBLISH_TO';
     const address = given === '' ? text(manifest.publishTo, 'publishTo') : text(given, 'LF_PUBLISH_TO');
     if (!/^[A-Za-z0-9]\S*$/.test(address)) {
