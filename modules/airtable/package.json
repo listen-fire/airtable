@@ -1,0 +1,103 @@
+{
+  "name": "@listen-fire/airtable",
+  "license": "Apache-2.0",
+  "version": "0.14.0",
+  "description": "Airtable (bases, tables, records, attachments) as a module: read, written, and MAC-signed webhooks that pull their payloads. Loaded in process by the platform, run by listen-fire as the WebAssembly component it ships (dist/airtable.wasm, which an embedder's Node loads too), and served by serve-module for a project that names it as a module.",
+  "engines": {
+    "node": ">=24.20.0 <25"
+  },
+  "scripts": {
+    "code:type-check": "tsc --pretty --noEmit",
+    "test": "jest --config jest.config.cjs",
+    "build:npm": "node ../../scripts/build-npm-package.mjs .",
+    "build:component": "lf-build-component"
+  },
+  "main": "index.ts",
+  "types": "index.ts",
+  "type": "commonjs",
+  "lf": {
+    "name": "@lf/airtable",
+    "component": "dist/airtable.wasm",
+    "reaches": [
+      "api.airtable.com"
+    ],
+    "kit": {
+      "fake": [
+        "node",
+        "__test__/serve_fake.cjs"
+      ],
+      "credential": {
+        "answers": [
+          "",
+          ""
+        ],
+        "declared": "airtable"
+      },
+      "oauth": {
+        "authorizePath": "/oauth/authorize",
+        "tokenPath": "/oauth/token",
+        "clientId": "lf-airtable-app",
+        "clientSecret": "lf-airtable-secret"
+      },
+      "connectWith": "{ base: \"Pipeline Tracker\" }",
+      "slowDown": {
+        "status": 429,
+        "body": "{\"errors\":[{\"error\":\"RATE_LIMIT_REACHED\"}]}",
+        "waitSeconds": 30
+      }
+    }
+  },
+  "dependencies": {
+    "@listen-fire/module-kit": "^0.15.0",
+    "lru-cache": "10.4.3",
+    "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "@listen-fire/engine": ">=0.13.0 <1.0.0",
+    "@listen-fire/engine-contracts": ">=0.13.0 <1.0.0",
+    "@listen-fire/movement-lang": ">=0.13.0 <1.0.0"
+  },
+  "devDependencies": {
+    "@listen-fire/engine": "^0.16.5",
+    "@listen-fire/engine-contracts": "^0.16.5",
+    "@listen-fire/fake-channels": "^0.13.2",
+    "@listen-fire/movement-lang": "^0.16.5",
+    "@types/jest": "29.5.14",
+    "@types/node": "20.16.5",
+    "componentize-qjs": "^0.6.1",
+    "esbuild": "^0.27.4",
+    "typescript": "5.5.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/listen-fire/modules.git",
+    "directory": "modules/airtable"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./*": {
+        "types": "./dist/*.d.ts",
+        "default": "./dist/*.js"
+      },
+      "./package.json": "./package.json"
+    },
+    "typesVersions": {
+      "*": {
+        "*": [
+          "dist/*",
+          "*"
+        ]
+      }
+    }
+  }
+}

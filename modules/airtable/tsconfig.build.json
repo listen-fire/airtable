@@ -1,0 +1,15 @@
+// The npm package's build, into dist/. While you work, `main` and `types` name
+// index.ts; publishConfig points the published package at this build.
+// component.ts is the WebAssembly component's entry, built by
+// lf-build-component, and never loaded as JavaScript.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "sourceMap": false,
+    "rootDir": ".",
+    "outDir": "dist"
+  },
+  "exclude": ["node_modules", "dist", "jest.config.cjs", "**/__test__/**", "component.ts"]
+}
