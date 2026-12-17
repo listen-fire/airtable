@@ -373,9 +373,13 @@ export function moveModule(options, log = console.log) {
   } catch {
     throw new Refusal(`--from ${checkout} is not a git checkout. Name the main repository's checkout.`);
   }
+  if (options.ref.startsWith('-')) {
+    throw new Refusal(`--ref ${options.ref} begins with "-", which git could read as an option. Name a commit by its hash, a branch or a tag.`);
+  }
+  // Every other value that reaches git is a resolved hash, a validated module name, or an absolute path.
   let commit;
   try {
-    commit = gitText(checkout, ['rev-parse', '--verify', '--quiet', `${options.ref}^{commit}`]).trim();
+    commit = gitText(checkout, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${options.ref}^{commit}`]).trim();
   } catch {
     commit = '';
   }

@@ -369,3 +369,23 @@ test('an import that leaves the folder is refused with its file and line, and no
   refusal(() => moveModule(options(fixture, makeTemplate(), target, { ref: 'HEAD' }), quiet), /modules\/foo\/leaky\.ts line 2 .*'\.\.\/\.\.\/other'/);
   assert.ok(!fs.existsSync(target));
 });
+
+// ---- the review's points ----------------------------------------------------
+
+test('a --ref that begins with a dash is refused before git can read it as an option', () => {
+  const fixture = makeMainCheckout();
+  const target = path.join(scratch(), 'o');
+  refusal(() => moveModule(options(fixture, makeTemplate(), target, { ref: '--output=/tmp/should-not-exist' }), quiet), /--ref --output=.* begins with "-"/);
+  refusal(() => moveModule(options(fixture, makeTemplate(), target, { ref: '-q' }), quiet), /begins with "-"/);
+  assert.ok(!fs.existsSync(target));
+});
+
+test('a symlink in the module\'s folder is refused and nothing is written', () => {
+  const fixture = makeMainCheckout();
+  fs.symlinkSync('/etc/hosts', path.join(fixture.main, 'modules/foo/link.txt'));
+  git(fixture.main, 'add', 'modules/foo/link.txt');
+  git(fixture.main, 'commit', '--quiet', '-m', 'link');
+  const target = path.join(scratch(), 'out');
+  refusal(() => moveModule(options(fixture, makeTemplate(), target, { ref: 'HEAD' }), quiet), /modules\/foo\/link\.txt is a link or special file/);
+  assert.ok(!fs.existsSync(target));
+});
