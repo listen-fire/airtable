@@ -116,6 +116,9 @@ const gitText = (cwd, args) => git(cwd, args).toString('utf8');
 // After one of these words a `/` starts a regular expression, not a division.
 export const KEYWORDS_BEFORE_A_REGEX = ['return', 'typeof', 'case', 'in', 'of', 'void', 'delete', 'throw', 'new', 'else', 'do', 'yield', 'await'];
 
+// After one of these characters a `/` starts a regular expression.
+const OPERATORS_BEFORE_A_REGEX = '(,=:[!&|?{};+-*%<>~^';
+
 // Finds the string literals that are in code: not in a comment, not in a
 // template's text, not in a regular expression.
 export function codeStrings(source) {
@@ -124,6 +127,7 @@ export function codeStrings(source) {
     let i = start;
     let depth = 0;
     let previous = '';
+    let beforePrevious = '';
     let previousWord = '';
     while (i < source.length) {
       const c = source[i];
@@ -158,12 +162,16 @@ export function codeStrings(source) {
       if (/[A-Za-z_$]/.test(c)) {
         let j = i + 1;
         while (j < source.length && /[\w$]/.test(source[j])) j++;
-        previousWord = source.slice(i, j);
+        // After `.` or `?.` a keyword is a property name: `o.of / 2` divides.
+        previousWord = previous === '.' ? '' : source.slice(i, j);
+        beforePrevious = previous;
         previous = source[j - 1];
         i = j;
         continue;
       }
-      if (c === '/' && (previous === '' || '(,=:[!&|?{};'.includes(previous) || KEYWORDS_BEFORE_A_REGEX.includes(previousWord))) {
+      // `=>` ends in `>`. `a++ / 2` and `a-- / 2` divide: the operator ended a value.
+      const afterPostfix = (previous === '+' || previous === '-') && beforePrevious === previous;
+      if (c === '/' && (previous === '' || (OPERATORS_BEFORE_A_REGEX.includes(previous) && !afterPostfix) || KEYWORDS_BEFORE_A_REGEX.includes(previousWord))) {
         let j = i + 1;
         let inClass = false;
         while (j < source.length && source[j] !== '\n') {
@@ -186,6 +194,7 @@ export function codeStrings(source) {
         }
       }
       if (!/\s/.test(c)) {
+        beforePrevious = previous;
         previous = c;
         previousWord = '';
       }
@@ -297,7 +306,7 @@ export function rewriteSource(source, { file, moduleDir, extraAliasHeads = new S
       const start = pathCall[1] === 'process.cwd()' ? moduleDir : path.posix.dirname(file);
       resolved = path.posix.normalize(path.posix.join(start, ...parts));
       found = `${parts.map((part) => `'${part}'`).join(', ')} after ${pathCall[1]}`;
-    } else if (token.text.startsWith('../')) {
+    } else if (/^(?:\.\/)?\.\.\//.test(token.text) || (isSpecifier && /^(?:\.\/)?\.\.$/.test(token.text))) {
       resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), token.text));
     } else continue;
     if (insideModule(resolved, moduleDir)) continue;

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ALLOWED_TEXT, checkResult, codeStrings, moveModule, Refusal, refuseScriptsThatLeave, render, rewritePackage, rewriteSource } from './move-module.mjs';
+import { ALLOWED_TEXT, checkResult, codeStrings, KEYWORDS_BEFORE_A_REGEX, moveModule, Refusal, refuseScriptsThatLeave, render, rewritePackage, rewriteSource } from './move-module.mjs';
 
 Object.assign(process.env, {
   GIT_AUTHOR_NAME: 'Test',
@@ -626,4 +626,54 @@ test('second pass: a shell file is read for an unquoted path too', () => {
 
 test('second pass: a path hit on the allow list is let through', () => {
   assert.doesNotThrow(second({ 'modules/foo/a.ts': "x('../../shared/y');\n" }, [{ file: 'modules/foo/a.ts', line: 1 }]));
+});
+
+// ---- the scanner's known faults ---------------------------------------------
+
+const scan = (source) => rewriteSource(source, { file: 'modules/foo/a.ts', moduleDir: 'modules/foo' });
+
+test('a keyword after a dot is a plain name, so a slash after it is a division', () => {
+  assert.equal(scan("const a = o.of / 2; const k = require('module-kit');\n"), "const a = o.of / 2; const k = require('@listen-fire/module-kit');\n");
+});
+
+test('a keyword after ?. is a plain name too', () => {
+  assert.equal(scan("const a = o?.in / 2; const s = 'x'; require('module-kit');\n"), "const a = o?.in / 2; const s = 'x'; require('@listen-fire/module-kit');\n");
+});
+
+test('every keyword after a dot is a plain name', () => {
+  for (const word of KEYWORDS_BEFORE_A_REGEX) {
+    assert.equal(scan(`const a = o.${word} / 2; const s = 'x'; require('module-kit');\n`), `const a = o.${word} / 2; const s = 'x'; require('@listen-fire/module-kit');\n`, word);
+  }
+});
+
+test('a slash after => starts a regular expression', () => {
+  assert.equal(scan("const f = (s) => /'/.test(s); require('module-kit');\n"), "const f = (s) => /'/.test(s); require('@listen-fire/module-kit');\n");
+});
+
+test('a slash after an operator starts a regular expression', () => {
+  for (const operator of ['+', '-', '*', '%', '<', '>', '~', '^']) {
+    assert.equal(scan(`const f = (s) => 1 ${operator} /'/.test(s); require('module-kit');\n`), `const f = (s) => 1 ${operator} /'/.test(s); require('@listen-fire/module-kit');\n`, operator);
+  }
+});
+
+test('a slash after ++ or -- is a division', () => {
+  assert.equal(scan("let a = 1; a++ / 2 + 'x'; require('module-kit');\n"), "let a = 1; a++ / 2 + 'x'; require('@listen-fire/module-kit');\n");
+  assert.equal(scan("let a = 1; a-- / 2 + 'x'; require('module-kit');\n"), "let a = 1; a-- / 2 + 'x'; require('@listen-fire/module-kit');\n");
+});
+
+test('a division after a closing bracket stays a division', () => {
+  assert.equal(scan("const a = (1) / 2 + 'x'; const b = [1][0] / 2 + 'y'; require('module-kit');\n"), "const a = (1) / 2 + 'x'; const b = [1][0] / 2 + 'y'; require('@listen-fire/module-kit');\n");
+});
+
+test('a bare .. specifier is judged by the leaving rule', () => {
+  refusal(() => scan("const up = require('..');\n"), /modules\/foo\/a\.ts line 1 .*'\.\.'.*leaves the module's folder/s);
+});
+
+test('a bare ../.. specifier and a ./../x specifier are judged by the leaving rule', () => {
+  refusal(() => scan("import x from '../..';\n"), /line 1 .*'\.\.\/\.\.'.*leaves the module's folder/s);
+  refusal(() => scan("import x from './../x';\n"), /line 1 .*'\.\/\.\.\/x'.*leaves the module's folder/s);
+});
+
+test('a bare .. string that is not a specifier is not judged by the first pass', () => {
+  assert.equal(scan("const isUp = segment === '..';\n"), "const isUp = segment === '..';\n");
 });
