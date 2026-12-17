@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { codeStrings, moveModule, Refusal, render, rewritePackage, rewriteSource } from './move-module.mjs';
+import { codeStrings, moveModule, Refusal, refuseScriptsThatLeave, render, rewritePackage, rewriteSource } from './move-module.mjs';
 
 Object.assign(process.env, {
   GIT_AUTHOR_NAME: 'Test',
@@ -434,4 +434,89 @@ test('an --author that is not "Name <address>" is refused', () => {
     refusal(() => moveModule(options(fixture, makeTemplate(), target, { author }), quiet), /--author .* "Name <address>"/);
   }
   assert.ok(!fs.existsSync(target));
+});
+
+// ---- a path that leaves the module's folder, in every form ------------------
+
+const inTest = { file: 'modules/foo/__test__/a.unit.test.ts', moduleDir: 'modules/foo' };
+const inRoot = { file: 'modules/foo/a.ts', moduleDir: 'modules/foo' };
+const leaves = /modules\/foo\/.* line \d+ .*which leaves the module's folder.*(inside the module|LEAVING_REWRITES)/s;
+
+test('path.join and path.resolve from __dirname are counted by depth', () => {
+  for (const call of ["path.join(__dirname, '..', 'fixtures')", "join(__dirname, '..', 'fixtures', 'x.json')", "path.resolve(__dirname, './sub', '..', 'fixtures')", "path.join(__dirname, '../fixtures')"]) {
+    const source = `const p = ${call};\n`;
+    assert.equal(rewriteSource(source, inTest), source, call);
+  }
+  refusal(() => rewriteSource("\nconst p = path.join(__dirname, '..', '..', 'other');\n", inTest), /modules\/foo\/__test__\/a\.unit\.test\.ts line 2 .*'\.\.'.*leaves the module's folder/s);
+  refusal(() => rewriteSource("const p = path.resolve(__dirname, '..', '..', '..', 'packages', 'module-kit');\n", inTest), leaves);
+  refusal(() => rewriteSource("const p = join(__dirname, '..', '..');\n", inTest), leaves);
+  refusal(() => rewriteSource("const p = path.join(__dirname, '..', 'x');\n", inRoot), leaves);
+  refusal(() => rewriteSource("const p = path.join(import.meta.dirname, '..', '..', 'x');\n", inTest), leaves);
+  refusal(() => rewriteSource("const p = path.join(process.cwd(), '..', 'x');\n", inRoot), leaves);
+  assert.equal(rewriteSource("const p = path.join(process.cwd(), 'x', '..', 'y');\n", inRoot), "const p = path.join(process.cwd(), 'x', '..', 'y');\n");
+});
+
+test('a plain string that begins ../ and resolves above the folder is refused, whatever call it is passed to', () => {
+  refusal(() => rewriteSource("const where = ['../../docs/x.md'];\n", inRoot), leaves);
+  refusal(() => rewriteSource("fs.readFileSync(`../../docs/x.md`);\n", inRoot), leaves);
+  refusal(() => rewriteSource("\n\nconst a = { file: \"../../../x\" };\n", inTest), /line 3 .*'\.\.\/\.\.\/\.\.\/x'/);
+  // Inside the folder from the file it is in: kept. Text that merely contains ../ is not a path that begins with it.
+  for (const source of ["const a = '../fixtures/x.json';\n", "const a = 'see ../../docs';\n", "const a = `${x}/../../y`;\n", "// '../../docs/x.md'\n"]) {
+    assert.equal(rewriteSource(source, inTest), source);
+  }
+  refusal(() => rewriteSource("const a = '../../docs/x.md';\n", { file: 'modules/foo/a.ts', moduleDir: 'modules/foo' }), leaves);
+});
+
+test('vi.mock, vi.importActual and a backtick specifier are specifiers: rewritten by the map, refused when they leave', () => {
+  const source = "vi.mock('module-kit/log');\nconst a = await vi.importActual('module-kit/x');\nvi.doMock(\"engine-contracts\");\nconst b = await import(`module-kit/lazy`);\nconst c = require(`${x}/module-kit`);\n";
+  assert.equal(
+    rewriteSource(source, inRoot),
+    "vi.mock('@listen-fire/module-kit/log');\nconst a = await vi.importActual('@listen-fire/module-kit/x');\nvi.doMock(\"@listen-fire/engine-contracts\");\nconst b = await import(`@listen-fire/module-kit/lazy`);\nconst c = require(`${x}/module-kit`);\n",
+  );
+  refusal(() => rewriteSource("vi.mock('../../other/thing');\n", inRoot), leaves);
+  refusal(() => rewriteSource("const b = await import(`../../other`);\n", inRoot), leaves);
+  refusal(() => rewriteSource("vi.mock('movement-engine/private/y');\n", inRoot), /'movement-engine\/private\/y'/);
+});
+
+test('a triple slash reference is rewritten by the map where a rule exists and refused where it leaves the folder', () => {
+  const head = '// header\n';
+  assert.equal(rewriteSource(`${head}/// <reference types="module-kit" />\n/// <reference path="./local.d.ts" />\nexport {};\n`, inRoot), `${head}/// <reference types="@listen-fire/module-kit" />\n/// <reference path="./local.d.ts" />\nexport {};\n`);
+  refusal(() => rewriteSource(`${head}/// <reference path="../../types/x.d.ts" />\nexport {};\n`, inRoot), /modules\/foo\/a\.ts line 2 .*'\.\.\/\.\.\/types\/x\.d\.ts'.*leaves the module's folder/s);
+  refusal(() => rewriteSource("/// <reference types='movement-engine/private/y' />\n", inRoot), /line 1 .*'movement-engine\/private\/y'/);
+  const later = "export {};\n/// <reference path='../../types/x.d.ts' />\n";
+  // Past the first line of code it is a comment like any other, but its text is still a string in no code: kept.
+  assert.equal(rewriteSource(later, inRoot), later);
+});
+
+test('the scripts of the module\'s package.json may not name a path above the folder', () => {
+  const text = `{\n  "scripts": {\n    "test": "jest --config jest.config.cjs",\n    "lint": "eslint ../../shared/eslintrc.cjs src",\n    "bench": "tsx ../../bench/run.ts"\n  }\n}\n`;
+  const pkg = JSON.parse(text);
+  const where = { moduleDir: 'modules/foo', file: 'modules/foo/package.json', text };
+  refusal(() => refuseScriptsThatLeave(pkg, where), /modules\/foo\/package\.json line 4: scripts\.lint .*'\.\.\/\.\.\/shared\/eslintrc\.cjs'.*leaves the module's folder/s);
+  // A script the move drops or replaces is not carried over, so what it names does not matter.
+  refuseScriptsThatLeave({ scripts: { bench: 'tsx ../../bench/run.ts', 'code:type-check': 'tsc && node ../../scripts/check-module-boundary.cjs', test: 'jest --config ../../jest.config.base.cjs' } }, { moduleDir: 'modules/foo', file: 'modules/foo/package.json', text: '' });
+  refusal(() => refuseScriptsThatLeave({ scripts: { prebuild: 'node ../../nope.cjs' } }, { moduleDir: 'modules/foo', file: 'modules/foo/package.json', text: '' }), /scripts\.prebuild/);
+  // Through the whole move: nothing is written.
+  const fixture = makeMainCheckout();
+  const withScript = { ...MODULE_PACKAGE, scripts: { ...MODULE_PACKAGE.scripts, lint: 'eslint ../../shared/x.cjs' } };
+  put(fixture.main, 'modules/foo/package.json', `${JSON.stringify(withScript, null, 2)}\n`);
+  git(fixture.main, 'add', 'modules/foo/package.json');
+  git(fixture.main, 'commit', '--quiet', '-m', 'lint');
+  const target = path.join(scratch(), 'out');
+  refusal(() => moveModule(options(fixture, makeTemplate(), target, { ref: 'HEAD' }), quiet), /scripts\.lint/);
+  assert.ok(!fs.existsSync(target));
+});
+
+test('a test seen through the real move: a path that leaves in any form stops the move with its file and line', () => {
+  const fixture = makeMainCheckout();
+  put(fixture.main, 'modules/foo/__test__/paths.ts', "export {};\nexport const p = path.join(__dirname, '..', '..', '..', 'packages');\n");
+  git(fixture.main, 'add', 'modules/foo/__test__/paths.ts');
+  git(fixture.main, 'commit', '--quiet', '-m', 'paths');
+  const target = path.join(scratch(), 'out');
+  refusal(() => moveModule(options(fixture, makeTemplate(), target, { ref: 'HEAD' }), quiet), /modules\/foo\/__test__\/paths\.ts line 2 /);
+  assert.ok(!fs.existsSync(target));
+});
+
+test('the template\'s check.yml names no module', () => {
+  assert.ok(!/only module/i.test(fs.readFileSync(path.join(here, '../.github/workflows/check.yml'), 'utf8')));
 });

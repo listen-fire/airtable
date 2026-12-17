@@ -46,8 +46,13 @@ export const ROOT_FILES_A_MODULE_MAY_NAME = [/^jest\.config\.base\.cjs$/, /^scri
 export const SPECIFIER_CONTEXTS = [
   /\b(?:from|import)\s*$/,
   /\b(?:import|require|require\.resolve)\s*\(\s*$/,
-  /\bjest\.(?:mock|doMock|unmock|requireActual|requireMock|setMock|createMockFromModule)\s*\(\s*$/,
+  /\b(?:jest\.(?:mock|doMock|unmock|requireActual|requireMock|setMock|createMockFromModule)|vi\.(?:mock|doMock|unmock|importActual|importMock))\s*\(\s*$/,
 ];
+// `join(__dirname, '..', 'x')`: a path built from a base and string arguments.
+// The base is the file's own folder, or the module's folder for `process.cwd()`
+// (where the module's tests run).
+const PATH_CALL = /(?:\bpath\.)?\b(?:join|resolve)\(\s*(__dirname|import\.meta\.dirname|process\.cwd\(\))\s*((?:,\s*(?:'[^'\n]*'|"[^"\n]*"|`[^`\n$]*`)\s*)*),\s*$/;
+const TRIPLE_SLASH = /^\s*\/\/\/\s*<reference\s+(path|types)\s*=\s*(["'])([^"'\n]*)\2/d;
 export const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.cts', '.mts', '.js', '.jsx', '.cjs', '.mjs'];
 
 // Step 3. Left out of the copy of the module's folder.
@@ -137,7 +142,10 @@ export function codeStrings(source) {
         continue;
       }
       if (c === '`') {
-        i = scanTemplate(i + 1);
+        const opened = i;
+        const { end, plain } = scanTemplate(i + 1);
+        if (plain && source[end - 1] === '`') strings.push({ start: opened, end, text: source.slice(opened + 1, end - 1) });
+        i = end;
         previous = '"';
         previousWord = '';
         continue;
@@ -180,15 +188,19 @@ export function codeStrings(source) {
     }
     return i;
   };
+  // `plain` is true when the template has no `${…}` in it: then it is a string.
   const scanTemplate = (start) => {
     let i = start;
+    let plain = true;
     while (i < source.length) {
       if (source[i] === '\\') i += 2;
-      else if (source[i] === '`') return i + 1;
-      else if (source[i] === '$' && source[i + 1] === '{') i = scan(i + 2, true);
-      else i++;
+      else if (source[i] === '`') return { end: i + 1, plain };
+      else if (source[i] === '$' && source[i + 1] === '{') {
+        plain = false;
+        i = scan(i + 2, true);
+      } else i++;
     }
-    return i;
+    return { end: i, plain };
   };
   scan(0, false);
   return strings;
@@ -207,13 +219,52 @@ function mapSpecifier(specifier) {
   return undefined;
 }
 
+const insideModule = (resolved, moduleDir) => resolved === moduleDir || resolved.startsWith(`${moduleDir}/`);
+
+function leavingRefusal(where, found, resolved) {
+  return new Refusal(
+    `${where} names ${found}, which leaves the module's folder (it is ${resolved} from the repository root), and the recipe has no rewrite for it. Give the file a path inside the module, or add a rule to LEAVING_REWRITES in scripts/move-module.mjs.`,
+  );
+}
+
+// The `/// <reference path|types="…" />` lines at the top of a file.
+function tripleSlashEdits(source, { file, moduleDir, heads }) {
+  const edits = [];
+  let offset = 0;
+  const lines = source.split('\n');
+  for (const [index, line] of lines.entries()) {
+    if (!/^\s*(?:\/\/|\/\*|\*|$)/.test(line)) break;
+    const match = TRIPLE_SLASH.exec(line);
+    if (match) {
+      const text = match[3];
+      const where = `${file} line ${index + 1}`;
+      const [from, to] = match.indices[3];
+      if (text.startsWith('.')) {
+        const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), text));
+        if (!insideModule(resolved, moduleDir) && !ROOT_FILES_A_MODULE_MAY_NAME.some((allowed) => allowed.test(resolved))) throw leavingRefusal(where, `'${text}'`, resolved);
+      } else if (!text.startsWith('/')) {
+        const mapped = mapSpecifier(text);
+        if (mapped !== undefined) edits.push({ start: offset + from, end: offset + to, replacement: mapped });
+        else if (heads.has(text.split('/')[0])) {
+          throw new Refusal(
+            `${where} refers to '${text}', a name that exists only inside the main repository, and the recipe has no rewrite for it. Add a rule to IMPORT_MAP in scripts/move-module.mjs, or change the reference in main.`,
+          );
+        }
+      }
+    }
+    offset += line.length + 1;
+  }
+  return edits;
+}
+
 // Returns the rewritten source. `file` is the path inside the repository
 // (modules/<name>/...), used to tell whether a path leaves the folder.
 export function rewriteSource(source, { file, moduleDir, extraAliasHeads = new Set() }) {
   const heads = new Set([...aliasHeads(), ...extraAliasHeads]);
-  const edits = [];
+  const edits = tripleSlashEdits(source, { file, moduleDir, heads });
   for (const token of codeStrings(source)) {
-    const before = source.slice(Math.max(0, token.start - 200), token.start);
+    const before = source.slice(Math.max(0, token.start - 400), token.start);
+    const after = source.slice(token.end);
     const isSpecifier = SPECIFIER_CONTEXTS.some((context) => context.test(before));
     const where = `${file} line ${lineOf(source, token.start)}`;
     if (isSpecifier && !token.text.startsWith('.') && !token.text.startsWith('/')) {
@@ -228,38 +279,65 @@ export function rewriteSource(source, { file, moduleDir, extraAliasHeads = new S
       }
       continue;
     }
-    if (token.text.startsWith('../')) {
-      const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), token.text));
-      if (resolved.startsWith(`${moduleDir}/`)) continue;
-      const fromRoot = resolved;
-      const inPathCall = /\b(?:join|resolve)\(\s*__dirname\s*,\s*$/.test(before);
-      if (!isSpecifier && !inPathCall) continue; // only text, as a test's sample path is
-      const rule = LEAVING_REWRITES.find((candidate) => candidate.path.test(token.text) && candidate.call.test(before));
-      if (rule) {
-        const callMatch = before.match(rule.call);
-        const after = source.slice(token.end);
-        const close = after.match(/^\s*\)/);
-        if (!close) {
-          throw new Refusal(`${where} names '${token.text}', outside the module's folder, in a call this script cannot rewrite. Rewrite it by hand in main.`);
-        }
-        edits.push({
-          start: token.start - callMatch[0].length,
-          end: token.end + close[0].length,
-          replacement: rule.replacement(token.text.match(rule.path)),
-        });
-        continue;
+
+    // Where does this string, as a path, end up from the repository root?
+    let resolved;
+    let found = `'${token.text}'`;
+    const pathCall = PATH_CALL.exec(before);
+    if (pathCall) {
+      if (/^\s*,\s*['"`]/.test(after)) continue; // more string arguments follow: judged at the last one
+      const prior = [...pathCall[2].matchAll(/'([^']*)'|"([^"]*)"|`([^`]*)`/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+      const parts = [...prior, token.text];
+      if (parts.some((part) => part.startsWith('/'))) continue;
+      const start = pathCall[1] === 'process.cwd()' ? moduleDir : path.posix.dirname(file);
+      resolved = path.posix.normalize(path.posix.join(start, ...parts));
+      found = `${parts.map((part) => `'${part}'`).join(', ')} after ${pathCall[1]}`;
+    } else if (token.text.startsWith('../')) {
+      resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), token.text));
+    } else continue;
+    if (insideModule(resolved, moduleDir)) continue;
+
+    const rule = LEAVING_REWRITES.find((candidate) => candidate.path.test(token.text) && candidate.call.test(before));
+    if (rule) {
+      const callMatch = before.match(rule.call);
+      const close = after.match(/^\s*\)/);
+      if (!close) {
+        throw new Refusal(`${where} names '${token.text}', outside the module's folder, in a call this script cannot rewrite. Rewrite it by hand in main.`);
       }
-      if (isSpecifier && ROOT_FILES_A_MODULE_MAY_NAME.some((allowed) => allowed.test(fromRoot))) continue;
-      throw new Refusal(
-        `${where} names '${token.text}', which leaves the module's folder (it is ${fromRoot} from the repository root), and the recipe has no rewrite for it. Add a rule to LEAVING_REWRITES in scripts/move-module.mjs, or change the file in main.`,
-      );
+      edits.push({
+        start: token.start - callMatch[0].length,
+        end: token.end + close[0].length,
+        replacement: rule.replacement(token.text.match(rule.path)),
+      });
+      continue;
     }
+    if (ROOT_FILES_A_MODULE_MAY_NAME.some((allowed) => allowed.test(resolved))) continue;
+    throw leavingRefusal(where, found, resolved);
   }
   let result = source;
   for (const edit of edits.sort((a, b) => b.start - a.start)) {
     result = result.slice(0, edit.start) + edit.replacement + result.slice(edit.end);
   }
   return result;
+}
+
+// The `scripts` of the module's package.json are carried over as written, so a
+// command that names a path above the module's folder is refused too. A script
+// the move drops or replaces is not carried over, and is not looked at.
+// `repositoryFiles`, when given, is the set of files the new repository has.
+export function refuseScriptsThatLeave(pkg, { moduleDir, file, text, repositoryFiles }) {
+  for (const [name, command] of Object.entries(pkg.scripts ?? {})) {
+    if (PACKAGE_RULES.dropScripts.includes(name) || name in PACKAGE_RULES.setScripts) continue;
+    for (const match of command.matchAll(/(?<![\w./-])(\.\.(?:\/[^\s'"`;|&()<>]*)?)(?![\w.-])/g)) {
+      const resolved = path.posix.normalize(path.posix.join(moduleDir, match[1]));
+      if (insideModule(resolved, moduleDir)) continue;
+      if (repositoryFiles ? repositoryFiles.has(resolved) : ROOT_FILES_A_MODULE_MAY_NAME.some((allowed) => allowed.test(resolved))) continue;
+      const index = text.indexOf(`${JSON.stringify(name)}:`);
+      throw new Refusal(
+        `${file}${index < 0 ? '' : ` line ${lineOf(text, index)}`}: scripts.${name} names '${match[1]}', which leaves the module's folder (it is ${resolved} from the repository root), and the recipe has no rewrite for it. Give the command a path inside the module, or add a rule to PACKAGE_RULES in scripts/move-module.mjs.`,
+      );
+    }
+  }
 }
 
 // ---- package.json -----------------------------------------------------------
@@ -417,8 +495,10 @@ export function moveModule(options, log = console.log) {
   if (!moduleListing) throw new Refusal(`there is no folder ${moduleDir} at commit ${commit.slice(0, 12)} in ${checkout}. Check the module's name against \`git ls-tree ${commit.slice(0, 12)} modules/\`.`);
 
   let mainPackage;
+  let mainPackageText;
   try {
-    mainPackage = JSON.parse(git(checkout, ['show', `${commit}:${moduleDir}/package.json`]).toString('utf8'));
+    mainPackageText = git(checkout, ['show', `${commit}:${moduleDir}/package.json`]).toString('utf8');
+    mainPackage = JSON.parse(mainPackageText);
   } catch (error) {
     throw new Refusal(`${moduleDir}/package.json at commit ${commit.slice(0, 12)} cannot be read as JSON (${error.message}).`);
   }
@@ -433,6 +513,8 @@ export function moveModule(options, log = console.log) {
     return fs.readFileSync(path.join(templateRoot, file));
   };
   const templatePkg = JSON.parse(fromTemplate(`modules/${TEMPLATE_MODULE}/package.json`).toString('utf8'));
+  const copiedScripts = templateFiles.filter((file) => file.startsWith('scripts/') && !SCRIPTS_NOT_COPIED.some((skip) => skip.test(file)));
+  refuseScriptsThatLeave(mainPackage, { moduleDir, file: `${moduleDir}/package.json`, text: mainPackageText, repositoryFiles: new Set([...ROOT_FILES, ...copiedScripts]) });
 
   // Read the module at the commit into a scratch folder through git archive.
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'move-module-'));
@@ -480,7 +562,7 @@ export function moveModule(options, log = console.log) {
     for (const file of MODULE_FILES_FROM_TEMPLATE) written.set(`${moduleDir}/${file}`, fromTemplate(`modules/${TEMPLATE_MODULE}/${file}`));
 
     // Step 2, root files.
-    const rootFiles = [...ROOT_FILES, ...templateFiles.filter((file) => file.startsWith('scripts/') && !SCRIPTS_NOT_COPIED.some((skip) => skip.test(file)))];
+    const rootFiles = [...ROOT_FILES, ...copiedScripts];
     for (const file of rootFiles) {
       written.set(file, fromTemplate(file));
       if (file.startsWith('scripts/')) modes.set(file, fs.statSync(path.join(templateRoot, file)).mode & 0o777);
