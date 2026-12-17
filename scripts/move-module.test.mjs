@@ -571,3 +571,59 @@ test('second pass: the allow list is empty today', () => {
 test('second pass: a file outside the module folder is not read', () => {
   assert.doesNotThrow(second({ 'scripts/x.mjs': "'module-kit'\n" }));
 });
+
+test('second pass: a quoted .. in a code file that resolves above the folder is refused', () => {
+  refusal(second({ 'modules/foo/a.ts': "const x = require('..');\n" }), /a\.ts line 1: .*'\.\.'.*leaves the module's folder \(it is modules from the repository root\)/s);
+});
+
+test('second pass: ../ and ./../ forms above the folder are refused, in any quote', () => {
+  refusal(second({ 'modules/foo/a.ts': 'x("../../shared/y");\n' }), /a\.ts line 1: .*\.\.\/\.\.\/shared\/y/s);
+  refusal(second({ 'modules/foo/a.ts': 'x(`./../z`);\n' }), /a\.ts line 1: .*\.\/\.\.\/z/s);
+  refusal(second({ 'modules/foo/__test__/a.mjs': "x('../../../packages');\n" }), /a\.mjs line 1: .*\.\.\/\.\.\/\.\.\/packages/s);
+});
+
+test('second pass: the path message says what to do for test data', () => {
+  refusal(second({ 'modules/foo/a.ts': "x('../../shared/y');\n" }), /if this is test data and not a path, add the file and line to the allow list/);
+});
+
+test('second pass: a .. that stays inside the folder is let through', () => {
+  assert.doesNotThrow(second({ 'modules/foo/__test__/a.ts': "x('../adapter'); y('./../index');\n" }));
+});
+
+test('second pass: a path to a file the new repository has at its root is let through', () => {
+  assert.doesNotThrow(second({ 'modules/foo/jest.config.cjs': "require('../../jest.config.base.cjs');\n" }));
+});
+
+test('second pass: the path pattern reads code files only for code strings', () => {
+  assert.doesNotThrow(second({ 'modules/foo/notes.md': "see '../../elsewhere'\n" }));
+});
+
+test('second pass: the path fields of package.json are read', () => {
+  const pkg = (fields) => ({ 'modules/foo/package.json': `${JSON.stringify(fields, null, 2)}\n` });
+  refusal(second(pkg({ main: '../../x.js' })), /package\.json line 2: .*'\.\.\/\.\.\/x\.js'/s);
+  refusal(second(pkg({ types: '../t.d.ts' })), /package\.json line 2: .*'\.\.\/t\.d\.ts'/s);
+  refusal(second(pkg({ lf: { component: '../../dist/x.wasm' } })), /package\.json line 3: .*'\.\.\/\.\.\/dist\/x\.wasm'/s);
+  refusal(second(pkg({ lf: { kit: { fake: ['node', '../../fake.cjs'] } } })), /package\.json line 5: .*'\.\.\/\.\.\/fake\.cjs'/s);
+  refusal(second(pkg({ exports: { '.': { import: '../x.mjs' } } })), /package\.json line 4: .*'\.\.\/x\.mjs'/s);
+  refusal(second(pkg({ bin: { tool: '../../bin/tool.js' } })), /package\.json line 3: .*'\.\.\/\.\.\/bin\/tool\.js'/s);
+  refusal(second(pkg({ scripts: { lint: 'eslint ../../shared/x.cjs src' } })), /package\.json line 3: .*'\.\.\/\.\.\/shared\/x\.cjs'/s);
+});
+
+test('second pass: package.json fields that stay inside the folder or name a root file are let through', () => {
+  const text = JSON.stringify({ main: './dist/a.js', lf: { component: 'dist/a.wasm', kit: { fake: ['node', '__test__/s.cjs'] } }, scripts: { 'build:npm': 'node ../../scripts/build-npm-package.mjs .' } }, null, 2);
+  assert.doesNotThrow(second({ 'modules/foo/package.json': text }));
+});
+
+test('second pass: .json, .mvt and .sh files are read for a quoted path', () => {
+  refusal(second({ 'modules/foo/tsconfig.json': '{ "extends": "../../tsconfig.base.json" }\n' }), /tsconfig\.json line 1: .*'\.\.\/\.\.\/tsconfig\.base\.json'/s);
+  refusal(second({ 'modules/foo/kit-writes/a.mvt': 'read "../../secret.txt"\n' }), /a\.mvt line 1: .*secret\.txt/s);
+  refusal(second({ 'modules/foo/run.sh': 'cat "../../x"\n' }), /run\.sh line 1: .*'\.\.\/\.\.\/x'/s);
+});
+
+test('second pass: a shell file is read for an unquoted path too', () => {
+  refusal(second({ 'modules/foo/run.sh': '#!/bin/sh\ncd ../..\n' }), /run\.sh line 2: .*'\.\.\/\.\.'/s);
+});
+
+test('second pass: a path hit on the allow list is let through', () => {
+  assert.doesNotThrow(second({ 'modules/foo/a.ts': "x('../../shared/y');\n" }, [{ file: 'modules/foo/a.ts', line: 1 }]));
+});

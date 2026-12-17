@@ -333,6 +333,17 @@ export function rewriteSource(source, { file, moduleDir, extraAliasHeads = new S
 // it is no match.
 const INTERNAL_NAME_QUOTED = new RegExp(`(['"\`])(${[...aliasHeads()].map((head) => head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?=\\1|/)`, 'g');
 
+// A quoted string that is `..` or begins `../` or `./../`; and, for a shell file or
+// a package.json field, the same word without quotes.
+const QUOTED_UP = /(['"`])((?:\.\/)?\.\.(?:\/[^'"`\n]*)?)\1/g;
+const UNQUOTED_UP = /(?<![\w./-])((?:\.\/)?\.\.(?:\/[^\s'"`;|&()<>]*)?)(?![\w.-])/g;
+const CODE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs'];
+const PATH_FILE_EXTENSIONS = ['.json', '.mvt', '.sh'];
+
+const stringsIn = (value) => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(stringsIn) : []);
+// The fields of a module's package.json that hold a path or a command.
+const packagePathStrings = (pkg) => [pkg.lf?.component, pkg.lf?.kit, pkg.main, pkg.types, pkg.exports, pkg.bin, pkg.scripts].flatMap(stringsIn);
+
 const isText = (buffer) => !buffer.includes(0);
 const isAllowed = (allow, file, line) => allow.some((entry) => entry.file === file && entry.line === line);
 
@@ -348,9 +359,34 @@ export function checkResult(written, { moduleDir, allow = ALLOWED_TEXT }) {
     seen.add(key);
     hits.push(`${file} line ${line}: ${message}`);
   };
+  const leaves = (file, line, found, base) => {
+    const resolved = path.posix.normalize(path.posix.join(base, found));
+    if (insideModule(resolved, moduleDir) || ROOT_FILES_A_MODULE_MAY_NAME.some((allowed) => allowed.test(resolved))) return;
+    note(file, line, `'${found}' leaves the module's folder (it is ${resolved} from the repository root). Either the script missed a path here (a fault in the script: report it) or this is test data and not a path (if this is test data and not a path, add the file and line to the allow list at the top of the script).`);
+  };
   for (const [file, content] of [...written].sort(([a], [b]) => (a < b ? -1 : 1))) {
     if (!file.startsWith(`${moduleDir}/`) || !isText(content)) continue;
     const text = content.toString('utf8');
+    const extension = path.extname(file);
+    const folder = path.posix.dirname(file);
+    if (CODE_EXTENSIONS.includes(extension) || PATH_FILE_EXTENSIONS.includes(extension)) {
+      for (const match of text.matchAll(QUOTED_UP)) leaves(file, lineOf(text, match.index), match[2], folder);
+    }
+    if (extension === '.sh') {
+      for (const match of text.matchAll(UNQUOTED_UP)) leaves(file, lineOf(text, match.index), match[1], folder);
+    }
+    if (file === `${moduleDir}/package.json`) {
+      let pkg;
+      try {
+        pkg = JSON.parse(text);
+      } catch {
+        pkg = {};
+      }
+      for (const value of packagePathStrings(pkg)) {
+        const index = text.indexOf(JSON.stringify(value));
+        for (const match of value.matchAll(UNQUOTED_UP)) leaves(file, index < 0 ? 1 : lineOf(text, index), match[1], moduleDir);
+      }
+    }
     for (const match of text.matchAll(INTERNAL_NAME_QUOTED)) {
       const end = text.slice(match.index + 1).search(/['"`\n]/);
       const quoted = text.slice(match.index, match.index + 1 + (end === -1 ? text.length : end) + 1).split('\n')[0];
