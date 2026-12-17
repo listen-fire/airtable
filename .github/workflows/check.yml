@@ -2,7 +2,7 @@ name: check
 # Checks each module a change touches, as scripts/check-module.sh does: its
 # types, unit tests, npm package and component, a publish dry run, and
 # listen-fire's module tests with the releases scripts/programs.mjs names.
-# Today the only module is Airtable. A change outside modules/ (programs.json,
+# The modules are the folders of modules/. A change outside modules/ (programs.json,
 # a script, the root package files) checks every module in modules/. Nothing
 # here reads a secret. The last job, "modules checked", passes only when the
 # check of each touched module passed, or when the change touched no module:
