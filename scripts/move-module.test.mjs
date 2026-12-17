@@ -401,3 +401,12 @@ test('a regular expression after a keyword is read as one, so a quote in it does
   // A word that merely ends like a keyword is a name.
   assert.equal(rewriteSource("const q = xreturn / 2; const s = 'a'; require('module-kit');\n", file), "const q = xreturn / 2; const s = 'a'; require('@listen-fire/module-kit');\n");
 });
+
+test('a workspace range in peerDependencies is rewritten like a dependency; any other range is kept as written', () => {
+  const { pkg } = rewrite({
+    ...MODULE_PACKAGE,
+    peerDependencies: { '@listen-fire/engine': 'workspace:^', '@listen-fire/module-kit': 'workspace:~', zod: '>=4 <5' },
+  });
+  assert.deepEqual(pkg.peerDependencies, { '@listen-fire/engine': '^0.18.0', '@listen-fire/module-kit': '~0.17.0', zod: '>=4 <5' });
+  refusal(() => rewrite({ ...MODULE_PACKAGE, peerDependencies: { '@listen-fire/nope': 'workspace:^' } }), /peerDependencies\.@listen-fire\/nope .*no package named/);
+});

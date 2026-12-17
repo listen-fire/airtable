@@ -58,7 +58,7 @@ export const PACKAGE_RULES = {
   dropScripts: ['bench', 'prepack', 'postpack'],
   setScripts: { 'code:type-check': 'tsc --pretty --noEmit' },
   addScripts: { after: 'test', scripts: { 'build:npm': 'node ../../scripts/build-npm-package.mjs .' } },
-  dependencySections: ['dependencies', 'devDependencies', 'optionalDependencies'],
+  dependencySections: ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'],
   // `workspace:<range>` becomes this prefix before the version of the package at the commit.
   workspaceRanges: { '^': '^', '~': '~', '*': '' },
   // pnpm's `name: workspace:@scope/package@*` alias form is deleted.
