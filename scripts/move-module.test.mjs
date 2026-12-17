@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ALLOWED_TEXT, checkResult, codeStrings, KEYWORDS_BEFORE_A_REGEX, moveModule, Refusal, refuseScriptsThatLeave, render, rewritePackage, rewriteSource } from './move-module.mjs';
+import { ALLOWED_TEXT, checkResult, codeStrings, KEYWORDS_BEFORE_A_REGEX, moveModule, Refusal, refuseScriptsThatLeave, render, rewritePackage, rewriteSource, SOURCE_EXTENSIONS } from './move-module.mjs';
 
 Object.assign(process.env, {
   GIT_AUTHOR_NAME: 'Test',
@@ -217,6 +217,11 @@ test('workspace ranges become the caret of the version at the commit, and aliase
   assert.deepEqual(pkg.files, ['dist']);
   assert.deepEqual(pkg.publishConfig, { access: 'public' });
   assert.ok(!('publishTo' in pkg));
+});
+
+test('a dependency on an internal name with a plain range is refused, naming the published package', () => {
+  refusal(() => rewrite({ ...MODULE_PACKAGE, dependencies: { 'module-kit': '^1' } }), /dependencies\.module-kit is '\^1'.*@listen-fire\/module-kit/);
+  refusal(() => rewrite({ ...MODULE_PACKAGE, devDependencies: { 'movement-engine': '1.0.0' } }), /devDependencies\.movement-engine is '1\.0\.0'.*@listen-fire\/engine/);
 });
 
 test('publishTo is written, after version, only when it is given', () => {
@@ -542,13 +547,32 @@ test('second pass: the names check reads code files only, not prose', () => {
 });
 
 test('second pass: every code extension is read by the names check', () => {
-  for (const ext of ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs']) {
+  for (const ext of SOURCE_EXTENSIONS) {
     refusal(second({ [`modules/foo/a${ext}`]: "x('module-kit');\n" }), /line 1:/);
   }
 });
 
 test('second pass: a line wholly a comment is skipped, whatever opens it', () => {
-  assert.doesNotThrow(second({ 'modules/foo/a.ts': "// uses 'module-kit' here\n   // and \"handbook/x\"\n/* 'module-kit' */\n * 'module-kit' in a block\n */ 'module-kit'\n" }));
+  assert.doesNotThrow(second({ 'modules/foo/a.ts': "// uses 'module-kit' here\n   // and \"handbook/x\"\n/* 'module-kit' */\n/*\n * 'module-kit' in a block\n */\n" }));
+});
+
+test('second pass: a line that starts like a comment but holds code is read', () => {
+  refusal(second({ 'modules/foo/a.ts': "/* x */ import k from 'module-kit';\n" }), /a\.ts line 1: .*'module-kit'/s);
+});
+
+test('second pass: a star line after code is read, and one inside a block comment is not', () => {
+  refusal(second({ 'modules/foo/a.ts': "const a = 2\n  * require('module-kit');\n" }), /a\.ts line 2: .*'module-kit'/s);
+  assert.doesNotThrow(second({ 'modules/foo/a.ts': "/*\n * see 'module-kit'\n * and 'handbook/x'\n */\n" }));
+});
+
+test('second pass: text after the closing of a block comment on its line is read', () => {
+  refusal(second({ 'modules/foo/a.ts': "/*\n * x\n */ import k from 'module-kit';\n" }), /a\.ts line 3: .*'module-kit'/s);
+});
+
+test('second pass: a name written as a pattern is a hit, and a published name is not', () => {
+  refusal(second({ 'modules/foo/a.ts': "const m = { '^module-kit$': 'x' };\n" }), /a\.ts line 1: .*module-kit/s);
+  refusal(second({ 'modules/foo/a.ts': "const m = { '^module-kit/(.*)$': 'x' };\n" }), /a\.ts line 1: .*module-kit/s);
+  assert.doesNotThrow(second({ 'modules/foo/a.ts': "const m = { '^@listen-fire/module-kit$': 'x', '^module-kit-extra$': 'y' };\n" }));
 });
 
 test('second pass: a name in a comment at the end of a line of code is still a hit, and the refusal says so', () => {

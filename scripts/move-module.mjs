@@ -226,6 +226,8 @@ const lineOf = (source, index) => source.slice(0, index).split('\n').length;
 // matches no rule is an import this script cannot rewrite.
 const aliasHeads = () => new Set(IMPORT_MAP.map((entry) => entry.alias.split('/')[0]));
 
+const publishedNameOf = (head) => IMPORT_MAP.find((entry) => entry.alias.split('/')[0] === head).to.split('/').slice(0, 2).join('/');
+
 function mapSpecifier(specifier) {
   for (const { alias, to } of IMPORT_MAP) {
     if (specifier === alias || specifier.startsWith(`${alias}/`)) return to + specifier.slice(alias.length);
@@ -344,15 +346,26 @@ export function rewriteSource(source, { file, moduleDir, extraAliasHeads = new S
 // a call (no `${`), so a backtick in the middle of a line of prose is not read.
 // What that leaves unseen: a template literal with `${` or one used any other way.
 const INTERNAL_HEADS = [...aliasHeads()].map((head) => head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-const INTERNAL_NAME_QUOTED = new RegExp(`(['"])(${INTERNAL_HEADS})(?=\\1|/)|(?:\\bfrom\\s*|\\(\\s*)\`(${INTERNAL_HEADS})(?=\`|/)[^\`$\\n]*\`(?=\\s*(?:[,);]|$))`, 'g');
-// A line that is wholly a comment, decided by the line alone.
-const WHOLE_LINE_COMMENT = /^\s*(?:\/\/|\/\*|\*)/;
+const INTERNAL_NAME_QUOTED = new RegExp(`(['"])\\^?(${INTERNAL_HEADS})(?=\\1|/|\\$|\\()|(?:\\bfrom\\s*|\\(\\s*)\`(${INTERNAL_HEADS})(?=\`|/)[^\`$\\n]*\`(?=\\s*(?:[,);]|$))`, 'g');
+// What of a line the names check reads, decided by the line and the previous
+// non-empty line alone (no scanner): '' for a line that is wholly a comment, the
+// text after a block comment's closing when code follows it, else the line.
+const OPENS_BLOCK = /^\s*(?:\/\*|\*)/;
+function codeOfLine(line, previous) {
+  const trimmed = line.trimStart();
+  if (trimmed.startsWith('//')) return '';
+  const inBlock = trimmed.startsWith('*') && OPENS_BLOCK.test(previous);
+  if (!trimmed.startsWith('/*') && !inBlock) return line;
+  const end = line.lastIndexOf('*/');
+  if (end < 0) return '';
+  const rest = line.slice(end + 2);
+  return rest.trim() === '' ? '' : rest;
+}
 
 // A quoted string that is `..` or begins `../` or `./../`; and, for a shell file or
 // a package.json field, the same word without quotes.
 const QUOTED_UP = /(['"`])((?:\.\/)?\.\.(?:\/[^'"`\n]*)?)\1/g;
 const UNQUOTED_UP = /(?<![\w./-])((?:\.\/)?\.\.(?:\/[^\s'"`;|&()<>]*)?)(?![\w.-])/g;
-const CODE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs'];
 const PATH_FILE_EXTENSIONS = ['.json', '.mvt', '.sh'];
 
 const stringsIn = (value) => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(stringsIn) : []);
@@ -384,7 +397,7 @@ export function checkResult(written, { moduleDir, allow = ALLOWED_TEXT }) {
     const text = content.toString('utf8');
     const extension = path.extname(file);
     const folder = path.posix.dirname(file);
-    if (CODE_EXTENSIONS.includes(extension) || PATH_FILE_EXTENSIONS.includes(extension)) {
+    if (SOURCE_EXTENSIONS.includes(extension) || PATH_FILE_EXTENSIONS.includes(extension)) {
       for (const match of text.matchAll(QUOTED_UP)) leaves(file, lineOf(text, match.index), match[2], folder);
     }
     if (extension === '.sh') {
@@ -402,9 +415,11 @@ export function checkResult(written, { moduleDir, allow = ALLOWED_TEXT }) {
         for (const match of value.matchAll(UNQUOTED_UP)) leaves(file, index < 0 ? 1 : lineOf(text, index), match[1], moduleDir);
       }
     }
-    if (CODE_EXTENSIONS.includes(extension)) {
-      for (const [index, line] of text.split('\n').entries()) {
-        if (WHOLE_LINE_COMMENT.test(line)) continue;
+    if (SOURCE_EXTENSIONS.includes(extension)) {
+      let previous = '';
+      for (const [index, whole] of text.split('\n').entries()) {
+        const line = codeOfLine(whole, previous);
+        if (whole.trim() !== '') previous = whole;
         for (const match of line.matchAll(INTERNAL_NAME_QUOTED)) {
           const name = match[2] ?? match[3];
           const rest = line.slice(match.index + (match[1] ? 1 : 0));
@@ -486,6 +501,10 @@ export function rewritePackage(pkg, { versions, templatePkg, publishTo, reposito
             );
           }
           section[name] = prefix + version;
+        } else if (aliasHeads().has(name)) {
+          throw new Refusal(
+            `${key}.${name} is '${range}', a name that exists only inside the main repository. Write the published package instead: '${publishedNameOf(name)}': 'workspace:^' (the move turns it into the caret of its version at the commit).`,
+          );
         } else {
           section[name] = range;
         }
