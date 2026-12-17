@@ -339,8 +339,14 @@ export function rewriteSource(source, { file, moduleDir, extraAliasHeads = new S
 
 // Every internal package name's first segment, as a whole quoted string or the
 // start of one before a slash. `'@listen-fire/module-kit'` has an `@` first, so
-// it is no match.
-const INTERNAL_NAME_QUOTED = new RegExp(`(['"\`])(${[...aliasHeads()].map((head) => head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?=\\1|/)`, 'g');
+// it is no match. Single and double quotes count anywhere on a line; a backtick
+// string counts only as the whole right side of `from` or the whole argument of
+// a call (no `${`), so a backtick in the middle of a line of prose is not read.
+// What that leaves unseen: a template literal with `${` or one used any other way.
+const INTERNAL_HEADS = [...aliasHeads()].map((head) => head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+const INTERNAL_NAME_QUOTED = new RegExp(`(['"])(${INTERNAL_HEADS})(?=\\1|/)|(?:\\bfrom\\s*|\\(\\s*)\`(${INTERNAL_HEADS})(?=\`|/)[^\`$\\n]*\`(?=\\s*(?:[,);]|$))`, 'g');
+// A line that is wholly a comment, decided by the line alone.
+const WHOLE_LINE_COMMENT = /^\s*(?:\/\/|\/\*|\*)/;
 
 // A quoted string that is `..` or begins `../` or `./../`; and, for a shell file or
 // a package.json field, the same word without quotes.
@@ -396,10 +402,16 @@ export function checkResult(written, { moduleDir, allow = ALLOWED_TEXT }) {
         for (const match of value.matchAll(UNQUOTED_UP)) leaves(file, index < 0 ? 1 : lineOf(text, index), match[1], moduleDir);
       }
     }
-    for (const match of text.matchAll(INTERNAL_NAME_QUOTED)) {
-      const end = text.slice(match.index + 1).search(/['"`\n]/);
-      const quoted = text.slice(match.index, match.index + 1 + (end === -1 ? text.length : end) + 1).split('\n')[0];
-      note(file, lineOf(text, match.index), `${quoted} this still names the main repository's package ${match[2]}. Either the script missed an import here (a fault in the script: report it) or this is text that only looks like one (then add the file and line to the allow list at the top of the script).`);
+    if (CODE_EXTENSIONS.includes(extension)) {
+      for (const [index, line] of text.split('\n').entries()) {
+        if (WHOLE_LINE_COMMENT.test(line)) continue;
+        for (const match of line.matchAll(INTERNAL_NAME_QUOTED)) {
+          const name = match[2] ?? match[3];
+          const rest = line.slice(match.index + (match[1] ? 1 : 0));
+          const quoted = match[1] ? `${match[1]}${rest.slice(0, rest.search(/['"\n]|$/) + 1)}` : match[0].slice(match[0].indexOf('`'));
+          note(file, index + 1, `${quoted} this still names the main repository's package ${name}. Either the script missed an import here (a fault in the script: report it) or this is text that only looks like one (then add the file and line to the allow list at the top of the script). A name in a comment at the end of a line of code counts too: this check cannot tell it from code.`);
+        }
+      }
     }
   }
   if (hits.length > 0) throw new Refusal(hits.join('\n'));

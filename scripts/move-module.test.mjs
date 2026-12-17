@@ -535,11 +535,36 @@ test('second pass: a quoted internal package name left in a file is refused, wit
 
 test('second pass: a name followed by a slash is refused, in any quote', () => {
   refusal(second({ 'modules/foo/a.ts': 'const x = "movement-engine/public/adapter";\n' }), /a\.ts line 1: .*movement-engine\/public\/adapter/s);
-  refusal(second({ 'modules/foo/a.ts': 'const x = `handbook/testing`;\n' }), /a\.ts line 1: .*handbook\/testing/s);
 });
 
-test('second pass: it reads every text file of the folder, not only code', () => {
-  refusal(second({ 'modules/foo/notes.md': "see 'engine-contracts/plugin_spec'\n" }), /notes\.md line 1: .*engine-contracts\/plugin_spec/s);
+test('second pass: the names check reads code files only, not prose', () => {
+  assert.doesNotThrow(second({ 'modules/foo/notes.md': "see 'engine-contracts/plugin_spec'\n", 'modules/foo/CHANGELOG.md': 'uses `module-kit` and "handbook/x"\n', 'modules/foo/data.json': '{"a":"module-kit"}\n' }));
+});
+
+test('second pass: every code extension is read by the names check', () => {
+  for (const ext of ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs']) {
+    refusal(second({ [`modules/foo/a${ext}`]: "x('module-kit');\n" }), /line 1:/);
+  }
+});
+
+test('second pass: a line wholly a comment is skipped, whatever opens it', () => {
+  assert.doesNotThrow(second({ 'modules/foo/a.ts': "// uses 'module-kit' here\n   // and \"handbook/x\"\n/* 'module-kit' */\n * 'module-kit' in a block\n */ 'module-kit'\n" }));
+});
+
+test('second pass: a name in a comment at the end of a line of code is still a hit, and the refusal says so', () => {
+  refusal(second({ 'modules/foo/a.ts': "const a = 1; // was 'module-kit'\n" }), /a\.ts line 1: .*'module-kit'.*A name in a comment at the end of a line of code counts too/s);
+});
+
+test('second pass: a backtick string that is the whole argument of a call is a hit', () => {
+  refusal(second({ 'modules/foo/a.ts': 'const x = require(`module-kit/adapter`);\n' }), /a\.ts line 1: .*module-kit\/adapter/s);
+});
+
+test('second pass: a backtick string that is the whole right side of from is a hit', () => {
+  refusal(second({ 'modules/foo/a.ts': 'import a from `handbook/testing`;\n' }), /a\.ts line 1: .*handbook\/testing/s);
+});
+
+test('second pass: a backtick name in the middle of a line is not a hit', () => {
+  assert.doesNotThrow(second({ 'modules/foo/a.ts': 'const s = 1; x = foo + `module-kit` + 2;\nconst t = `see ${a} and module-kit`;\nconst u = `module-kit${a}`;\n' }));
 });
 
 test('second pass: a published name does not trip it', () => {
