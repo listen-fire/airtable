@@ -103,6 +103,9 @@ const gitText = (cwd, args) => git(cwd, args).toString('utf8');
 
 // ---- scanning code for specifiers ------------------------------------------
 
+// After one of these words a `/` starts a regular expression, not a division.
+export const KEYWORDS_BEFORE_A_REGEX = ['return', 'typeof', 'case', 'in', 'of', 'void', 'delete', 'throw', 'new', 'else', 'do', 'yield', 'await'];
+
 // Finds the string literals that are in code: not in a comment, not in a
 // template's text, not in a regular expression.
 export function codeStrings(source) {
@@ -111,6 +114,7 @@ export function codeStrings(source) {
     let i = start;
     let depth = 0;
     let previous = '';
+    let previousWord = '';
     while (i < source.length) {
       const c = source[i];
       const next = source[i + 1];
@@ -129,14 +133,24 @@ export function codeStrings(source) {
         strings.push({ start: i, end: j + 1, text: source.slice(i + 1, j) });
         i = j + 1;
         previous = '"';
+        previousWord = '';
         continue;
       }
       if (c === '`') {
         i = scanTemplate(i + 1);
         previous = '"';
+        previousWord = '';
         continue;
       }
-      if (c === '/' && (previous === '' || '(,=:[!&|?{};'.includes(previous))) {
+      if (/[A-Za-z_$]/.test(c)) {
+        let j = i + 1;
+        while (j < source.length && /[\w$]/.test(source[j])) j++;
+        previousWord = source.slice(i, j);
+        previous = source[j - 1];
+        i = j;
+        continue;
+      }
+      if (c === '/' && (previous === '' || '(,=:[!&|?{};'.includes(previous) || KEYWORDS_BEFORE_A_REGEX.includes(previousWord))) {
         let j = i + 1;
         let inClass = false;
         while (j < source.length && source[j] !== '\n') {
@@ -148,6 +162,7 @@ export function codeStrings(source) {
         }
         i = j + 1;
         previous = '"';
+        previousWord = '';
         continue;
       }
       if (untilBrace) {
@@ -157,7 +172,10 @@ export function codeStrings(source) {
           depth--;
         }
       }
-      if (!/\s/.test(c)) previous = c;
+      if (!/\s/.test(c)) {
+        previous = c;
+        previousWord = '';
+      }
       i++;
     }
     return i;

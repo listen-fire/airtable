@@ -389,3 +389,15 @@ test('a symlink in the module\'s folder is refused and nothing is written', () =
   refusal(() => moveModule(options(fixture, makeTemplate(), target, { ref: 'HEAD' }), quiet), /modules\/foo\/link\.txt is a link or special file/);
   assert.ok(!fs.existsSync(target));
 });
+
+test('a regular expression after a keyword is read as one, so a quote in it does not hide the next import', () => {
+  const file = { file: 'modules/foo/a.ts', moduleDir: 'modules/foo' };
+  for (const keyword of ['return', 'typeof', 'case', 'in', 'of', 'void', 'delete', 'throw', 'new', 'else', 'do', 'yield', 'await']) {
+    const source = `const f = (s) => { ${keyword} /'/.test(s) || require('module-kit'); };\n`;
+    assert.equal(rewriteSource(source, file), `const f = (s) => { ${keyword} /'/.test(s) || require('@listen-fire/module-kit'); };\n`, keyword);
+  }
+  // A division after a name or a number stays a division.
+  assert.equal(rewriteSource("const q = a / b / 2; const s = 'x'; require('module-kit');\n", file), "const q = a / b / 2; const s = 'x'; require('@listen-fire/module-kit');\n");
+  // A word that merely ends like a keyword is a name.
+  assert.equal(rewriteSource("const q = xreturn / 2; const s = 'a'; require('module-kit');\n", file), "const q = xreturn / 2; const s = 'a'; require('@listen-fire/module-kit');\n");
+});
