@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { codeStrings, moveModule, Refusal, refuseScriptsThatLeave, render, rewritePackage, rewriteSource } from './move-module.mjs';
+import { ALLOWED_TEXT, checkResult, codeStrings, moveModule, Refusal, refuseScriptsThatLeave, render, rewritePackage, rewriteSource } from './move-module.mjs';
 
 Object.assign(process.env, {
   GIT_AUTHOR_NAME: 'Test',
@@ -71,13 +71,16 @@ describe('module-kit', () => it('names module-kit', () => {}));
 export * from 'module-kit/exports';
 `;
 
+// The move's own second check refuses the decoys in ADAPTER_SOURCE (quoted names that are only text), so a real move gets a source without them.
+const MOVED_ADAPTER_SOURCE = `import { BaseAdapter } from 'module-kit/adapter/base';\nimport { other } from './local';\nexport * from 'module-kit/exports';\n`;
+
 function makeMainCheckout() {
   const main = scratch();
   git(main, 'init', '--quiet', '--initial-branch=main');
   put(main, 'packages/module-kit/package.json', JSON.stringify({ name: '@listen-fire/module-kit', version: '0.17.0' }));
   put(main, 'packages/movement-engine/package.json', JSON.stringify({ name: '@listen-fire/engine', version: '0.18.0' }));
   put(main, 'modules/foo/package.json', `${JSON.stringify(MODULE_PACKAGE, null, 2)}\n`);
-  put(main, 'modules/foo/adapter.ts', ADAPTER_SOURCE);
+  put(main, 'modules/foo/adapter.ts', MOVED_ADAPTER_SOURCE);
   put(main, 'modules/foo/index.ts', "export const a = 1;\n");
   put(main, 'modules/foo/__test__/serve_fake.cjs', "console.log('fake');\n");
   put(main, 'modules/foo/__test__/adapter.unit.test.ts', "import { it } from 'module-kit';\n");
@@ -519,4 +522,52 @@ test('a test seen through the real move: a path that leaves in any form stops th
 
 test('the template\'s check.yml names no module', () => {
   assert.ok(!/only module/i.test(fs.readFileSync(path.join(here, '../.github/workflows/check.yml'), 'utf8')));
+});
+
+// ---- the second pass: a plain pattern over the result, no scanner -------------
+
+const result = (files) => new Map(Object.entries(files).map(([file, text]) => [file, Buffer.from(text)]));
+const second = (files, allow = []) => () => checkResult(result(files), { moduleDir: 'modules/foo', allow });
+
+test('second pass: a quoted internal package name left in a file is refused, with file, line and text', () => {
+  refusal(second({ 'modules/foo/a.ts': "export {};\nconst x = require('module-kit');\n" }), /modules\/foo\/a\.ts line 2: .*'module-kit'.*this still names the main repository's package module-kit\. Either the script missed an import here \(a fault in the script: report it\) or this is text that only looks like one \(then add the file and line to the allow list at the top of the script\)\./s);
+});
+
+test('second pass: a name followed by a slash is refused, in any quote', () => {
+  refusal(second({ 'modules/foo/a.ts': 'const x = "movement-engine/public/adapter";\n' }), /a\.ts line 1: .*movement-engine\/public\/adapter/s);
+  refusal(second({ 'modules/foo/a.ts': 'const x = `handbook/testing`;\n' }), /a\.ts line 1: .*handbook\/testing/s);
+});
+
+test('second pass: it reads every text file of the folder, not only code', () => {
+  refusal(second({ 'modules/foo/notes.md': "see 'engine-contracts/plugin_spec'\n" }), /notes\.md line 1: .*engine-contracts\/plugin_spec/s);
+});
+
+test('second pass: a published name does not trip it', () => {
+  assert.doesNotThrow(second({ 'modules/foo/a.ts': "import a from '@listen-fire/module-kit';\nimport b from \"@listen-fire/engine/public/adapter\";\nimport c from `@listen-fire/handbook/x`;\n" }));
+});
+
+test('second pass: an ordinary sentence with the word handbook does not trip it', () => {
+  assert.doesNotThrow(second({ 'modules/foo/README.md': "Read the handbook, then the module-kit docs.\nconst s = 'the handbook says so';\n" }));
+});
+
+test('second pass: a name that only starts like an internal one does not trip it', () => {
+  assert.doesNotThrow(second({ 'modules/foo/a.ts': "const a = 'module-kits'; const b = 'handbooks/x'; const c = 'my-module-kit';\n" }));
+});
+
+test('second pass: a file and line on the allow list are let through, and only those', () => {
+  const files = { 'modules/foo/a.ts': "const x = 'module-kit';\nconst y = 'module-kit';\n" };
+  refusal(second(files, [{ file: 'modules/foo/a.ts', line: 1 }]), /a\.ts line 2:/);
+  assert.doesNotThrow(second(files, [{ file: 'modules/foo/a.ts', line: 1 }, { file: 'modules/foo/a.ts', line: 2 }]));
+});
+
+test('second pass: every hit is named in one refusal', () => {
+  refusal(second({ 'modules/foo/a.ts': "x('module-kit');\ny('handbook/z');\n" }), /line 1:.*line 2:/s);
+});
+
+test('second pass: the allow list is empty today', () => {
+  assert.deepEqual(ALLOWED_TEXT, []);
+});
+
+test('second pass: a file outside the module folder is not read', () => {
+  assert.doesNotThrow(second({ 'scripts/x.mjs': "'module-kit'\n" }));
 });

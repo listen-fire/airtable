@@ -86,6 +86,11 @@ export const SCRIPTS_NOT_COPIED = [/^scripts\/move-module\.mjs$/, /^scripts\/mov
 export const MODULE_FILES_FROM_TEMPLATE = ['tsconfig.json', 'tsconfig.build.json', 'jest.config.cjs'];
 export const TEMPLATE_MODULE = 'airtable';
 
+// The second check, after the rewrite: text that the scanner's rewrite missed, or
+// that only looks like an import. `{ file, line }` entries here are let through;
+// it is empty today, and an entry is the owner's to add.
+export const ALLOWED_TEXT = [];
+
 // ---- refusals --------------------------------------------------------------
 
 export class Refusal extends Error {}
@@ -319,6 +324,40 @@ export function rewriteSource(source, { file, moduleDir, extraAliasHeads = new S
     result = result.slice(0, edit.start) + edit.replacement + result.slice(edit.end);
   }
   return result;
+}
+
+// ---- the second check: a plain pattern over the result, no scanner -----------
+
+// Every internal package name's first segment, as a whole quoted string or the
+// start of one before a slash. `'@listen-fire/module-kit'` has an `@` first, so
+// it is no match.
+const INTERNAL_NAME_QUOTED = new RegExp(`(['"\`])(${[...aliasHeads()].map((head) => head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?=\\1|/)`, 'g');
+
+const isText = (buffer) => !buffer.includes(0);
+const isAllowed = (allow, file, line) => allow.some((entry) => entry.file === file && entry.line === line);
+
+// Reads every text file of the result's module folder again. A hit is a refusal
+// naming the file, the line and the text; all hits come in one refusal.
+export function checkResult(written, { moduleDir, allow = ALLOWED_TEXT }) {
+  const hits = [];
+  const seen = new Set();
+  const note = (file, line, message) => {
+    if (isAllowed(allow, file, line)) return;
+    const key = `${file}:${line}:${message}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    hits.push(`${file} line ${line}: ${message}`);
+  };
+  for (const [file, content] of [...written].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (!file.startsWith(`${moduleDir}/`) || !isText(content)) continue;
+    const text = content.toString('utf8');
+    for (const match of text.matchAll(INTERNAL_NAME_QUOTED)) {
+      const end = text.slice(match.index + 1).search(/['"`\n]/);
+      const quoted = text.slice(match.index, match.index + 1 + (end === -1 ? text.length : end) + 1).split('\n')[0];
+      note(file, lineOf(text, match.index), `${quoted} this still names the main repository's package ${match[2]}. Either the script missed an import here (a fault in the script: report it) or this is text that only looks like one (then add the file and line to the allow list at the top of the script).`);
+    }
+  }
+  if (hits.length > 0) throw new Refusal(hits.join('\n'));
 }
 
 // The `scripts` of the module's package.json are carried over as written, so a
@@ -557,6 +596,9 @@ export function moveModule(options, log = console.log) {
       const rewritten = rewriteSource(content.toString('utf8'), { file, moduleDir, extraAliasHeads: aliasNames });
       if (rewritten !== content.toString('utf8')) written.set(file, Buffer.from(rewritten));
     }
+
+    // The second check, before anything is written: a miss above is a refusal here.
+    checkResult(written, { moduleDir });
 
     // Step 5, files the template carries.
     for (const file of MODULE_FILES_FROM_TEMPLATE) written.set(`${moduleDir}/${file}`, fromTemplate(`modules/${TEMPLATE_MODULE}/${file}`));
