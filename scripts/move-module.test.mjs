@@ -603,7 +603,7 @@ test('second pass: the path fields of package.json are read', () => {
   refusal(second(pkg({ main: '../../x.js' })), /package\.json line 2: .*'\.\.\/\.\.\/x\.js'/s);
   refusal(second(pkg({ types: '../t.d.ts' })), /package\.json line 2: .*'\.\.\/t\.d\.ts'/s);
   refusal(second(pkg({ lf: { component: '../../dist/x.wasm' } })), /package\.json line 3: .*'\.\.\/\.\.\/dist\/x\.wasm'/s);
-  refusal(second(pkg({ lf: { kit: { fake: ['node', '../../fake.cjs'] } } })), /package\.json line 5: .*'\.\.\/\.\.\/fake\.cjs'/s);
+  refusal(second(pkg({ lf: { kit: { fake: ['node', '../../fake.cjs'] } } })), /package\.json line 6: .*'\.\.\/\.\.\/fake\.cjs'/s);
   refusal(second(pkg({ exports: { '.': { import: '../x.mjs' } } })), /package\.json line 4: .*'\.\.\/x\.mjs'/s);
   refusal(second(pkg({ bin: { tool: '../../bin/tool.js' } })), /package\.json line 3: .*'\.\.\/\.\.\/bin\/tool\.js'/s);
   refusal(second(pkg({ scripts: { lint: 'eslint ../../shared/x.cjs src' } })), /package\.json line 3: .*'\.\.\/\.\.\/shared\/x\.cjs'/s);
