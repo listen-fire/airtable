@@ -677,3 +677,18 @@ test('a bare ../.. specifier and a ./../x specifier are judged by the leaving ru
 test('a bare .. string that is not a specifier is not judged by the first pass', () => {
   assert.equal(scan("const isUp = segment === '..';\n"), "const isUp = segment === '..';\n");
 });
+
+// ---- the second pass alone, through the real move -----------------------------
+
+test('with the scanner\'s rewrite off, the second pass alone stops the move, names file and line, and writes nothing', () => {
+  const fixture = makeMainCheckout();
+  const target = path.join(scratch(), 'out');
+  refusal(() => moveModule(options(fixture, makeTemplate(), target, { ref: 'HEAD', skipImportRewrite: true }), quiet), /modules\/foo\/adapter\.ts line 1: .*'module-kit\/adapter\/base'.*this still names the main repository's package module-kit/s);
+  assert.ok(!fs.existsSync(target));
+});
+
+test('with the scanner\'s rewrite on, the same move passes the second check', () => {
+  const fixture = makeMainCheckout();
+  const target = path.join(scratch(), 'out');
+  assert.doesNotThrow(() => moveModule(options(fixture, makeTemplate(), target, { ref: 'HEAD' }), quiet));
+});

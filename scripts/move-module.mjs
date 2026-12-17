@@ -638,6 +638,7 @@ export function moveModule(options, log = console.log) {
     // Step 4, imports.
     for (const [file, content] of [...written]) {
       if (!SOURCE_EXTENSIONS.includes(path.extname(file))) continue;
+      if (options.skipImportRewrite) continue; // a hook for tests only: it shows the second check alone
       const rewritten = rewriteSource(content.toString('utf8'), { file, moduleDir, extraAliasHeads: aliasNames });
       if (rewritten !== content.toString('utf8')) written.set(file, Buffer.from(rewritten));
     }
