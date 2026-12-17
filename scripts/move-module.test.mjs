@@ -410,3 +410,28 @@ test('a workspace range in peerDependencies is rewritten like a dependency; any 
   assert.deepEqual(pkg.peerDependencies, { '@listen-fire/engine': '^0.18.0', '@listen-fire/module-kit': '~0.17.0', zod: '>=4 <5' });
   refusal(() => rewrite({ ...MODULE_PACKAGE, peerDependencies: { '@listen-fire/nope': 'workspace:^' } }), /peerDependencies\.@listen-fire\/nope .*no package named/);
 });
+
+test('--author names the one commit\'s author and committer, writes no git config, and the closing line says who it is by', () => {
+  const fixture = makeMainCheckout();
+  const template = makeTemplate();
+  const target = path.join(scratch(), 'out');
+  const said = [];
+  moveModule(options(fixture, template, target, { author: 'Made Up Person <made.up@example.invalid>' }), (line) => said.push(line));
+  assert.equal(git(target, 'log', '-1', '--format=%an <%ae>|%cn <%ce>').trim(), 'Made Up Person <made.up@example.invalid>|Made Up Person <made.up@example.invalid>');
+  assert.throws(() => git(target, 'config', '--local', 'user.name'));
+  assert.ok(said.at(-1).includes('Made Up Person <made.up@example.invalid>') && /--author/.test(said.at(-1)), said.at(-1));
+
+  const plain = path.join(scratch(), 'plain');
+  const saidPlain = [];
+  moveModule(options(fixture, template, plain), (line) => saidPlain.push(line));
+  assert.ok(saidPlain.at(-1).includes('Test <test@example.com>') && /git settings/.test(saidPlain.at(-1)), saidPlain.at(-1));
+});
+
+test('an --author that is not "Name <address>" is refused', () => {
+  const fixture = makeMainCheckout();
+  const target = path.join(scratch(), 'o');
+  for (const author of ['Just A Name', '<only@example.invalid>', 'Name <a b>']) {
+    refusal(() => moveModule(options(fixture, makeTemplate(), target, { author }), quiet), /--author .* "Name <address>"/);
+  }
+  assert.ok(!fs.existsSync(target));
+});

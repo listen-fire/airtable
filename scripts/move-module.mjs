@@ -4,7 +4,7 @@
 //
 //   node scripts/move-module.mjs --module <name> --from <checkout> --ref <commit> --target <folder>
 //        [--title <display name>] [--publish-to <address>] [--notice] [--release <x.y.z>]
-//        [--repository <url>] [--template <repository root>]
+//        [--repository <url>] [--template <repository root>] [--author "Name <address>"]
 //
 // It reads the module and the packages' versions at the commit, through git, so
 // nothing untracked and nothing half written comes along. It writes the folder
@@ -87,7 +87,7 @@ export class Refusal extends Error {}
 
 const USAGE = `usage: node scripts/move-module.mjs --module <name> --from <main checkout> --ref <commit> --target <new folder>
        [--title <display name>] [--publish-to <registry address>] [--notice] [--release <x.y.z>]
-       [--repository <url>] [--template <repository root>]`;
+       [--repository <url>] [--template <repository root>] [--author "Name <address>"]`;
 
 // ---- git -------------------------------------------------------------------
 
@@ -355,7 +355,7 @@ function nextPatch(version) {
 
 function parseArgs(argv) {
   const flags = new Set(['notice']);
-  const known = new Set(['module', 'from', 'ref', 'target', 'title', 'publish-to', 'release', 'repository', 'template', ...flags]);
+  const known = new Set(['module', 'from', 'ref', 'target', 'title', 'publish-to', 'release', 'repository', 'template', 'author', ...flags]);
   const options = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -382,6 +382,12 @@ export function moveModule(options, log = console.log) {
   const templateRoot = path.resolve(options.template ?? repositoryRootOfThisScript);
   const moduleDir = `modules/${name}`;
 
+  let identity;
+  if (options.author !== undefined) {
+    const match = /^([^<>]+?)\s*<([^<>\s@]+@[^<>\s@]+)>$/.exec(options.author);
+    if (!match) throw new Refusal(`--author ${JSON.stringify(options.author)} is not in the form "Name <address>".`);
+    identity = { name: match[1], email: match[2] };
+  }
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) throw new Refusal(`--module '${name}' is not a module folder name (lower case letters, digits and hyphens).`);
   if (fs.existsSync(target) && (!fs.statSync(target).isDirectory() || fs.readdirSync(target).length > 0)) {
     throw new Refusal(`the target folder ${target} exists and is not empty. Name a new folder, or empty it yourself first; this script never deletes anything.`);
@@ -532,7 +538,12 @@ export function moveModule(options, log = console.log) {
     const addList = [...written.keys()].sort();
     git(target, ['add', '--', ...addList]);
     const message = `${values.title} as a repository of its own\n\nThe module is ${moduleDir} at commit ${commit} of the main repository, version ${version}. Nothing of that repository's history comes with it.\n`;
-    git(target, ['commit', '--quiet', '-m', message]);
+    // The identity goes through git's own environment for this one call; no config is written.
+    const identityEnv = identity
+      ? { GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email }
+      : {};
+    git(target, ['commit', '--quiet', '-m', message], { env: { ...process.env, ...identityEnv } });
+    const [author, committer] = gitText(target, ['log', '-1', '--format=%an <%ae>%n%cn <%ce>']).trim().split('\n');
 
     log(`Wrote ${target}: ${written.size} files, one commit, no remote.`);
     log(`The module is ${moduleDir} at ${commit} (version ${version}).`);
@@ -549,6 +560,8 @@ export function moveModule(options, log = console.log) {
     log('- a remote, a push, a fetch, an install or a publish.');
     log('Next, in the new folder:');
     log('  LF_PROGRAMS=<built listen-fire> scripts/against-local-engine.sh <engine checkout> <empty tarball folder>');
+    const who = author === committer ? `by ${author}` : `with author ${author} and committer ${committer}`;
+    log(`The commit is ${who}, ${identity ? 'as --author gave it' : "taken from this machine's git settings: pass --author to name someone else"}. Check it before anything is pushed.`);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
