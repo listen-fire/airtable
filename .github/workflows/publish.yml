@@ -24,9 +24,9 @@ name: publish
 # JavaScript in the npm tarball. It uploads exactly the component, the tarball
 # and their sha256 record, and hands on nothing else: no checksum and no verdict.
 #
-# judge: holds contents: read and nothing else. It runs three actions fetched
-# by tag (actions/checkout@v4, actions/setup-node@v4, which downloads Node
-# itself, and actions/download-artifact@v4), then git, Node and this
+# judge: holds contents: read and nothing else. It runs three actions, each
+# pinned by commit hash (actions/checkout, actions/setup-node, which downloads
+# Node itself, and actions/download-artifact), then git, Node and this
 # repository's scripts; it installs no package, runs no installer, installs no
 # listen-fire and restores no cache.
 # From its own fresh checkout of the tagged commit, it downloads the verify
@@ -76,12 +76,13 @@ name: publish
 # push-component jobs; this repository holds no checksum of its installer or
 # of the program it installs.
 #
-# The actions each job uses, by tag: actions/checkout@v4, actions/setup-node@v4,
-# pnpm/action-setup@v3 (test and verify), actions/upload-artifact@v4 (verify),
-# actions/download-artifact@v4 (judge, push-component and publish). The judge,
-# publish and push-component jobs use actions/checkout@v4, actions/setup-node@v4
-# and actions/download-artifact@v4. A tag can be moved by the action's owner;
-# pinning each by commit hash is a step for the owner of this repository.
+# The actions each job uses: actions/checkout, actions/setup-node,
+# pnpm/action-setup (test and verify), actions/upload-artifact (verify),
+# actions/download-artifact (judge, push-component and publish). The judge,
+# publish and push-component jobs use actions/checkout, actions/setup-node
+# and actions/download-artifact. Each is pinned by commit hash on its `uses:`
+# line, with the version that hash was when it was pinned (2026-12-21) in the
+# comment after it. A newer version is taken by changing the hash by hand.
 #
 # When a run pushed the component and then failed on npm, re-run its failed
 # jobs: the rerun keeps the files its verify job made and the judge job's
@@ -118,19 +119,19 @@ jobs:
       contents: read
 
     steps:
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
-      - uses: actions/checkout@v4
+      # Pinned by commit hash; the comment after the hash names the version it is.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: The tag is on a commit of the default branch
         run: scripts/tag-on-default-branch.sh
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
-      - uses: pnpm/action-setup@v3
+      # Pinned by commit hash; the comment after the hash names the version it is.
+      - uses: pnpm/action-setup@a3252b78c470c02df07e9d59298aecedc3ccdd6d # v3.0.0
         with:
           version: 9
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
-      - uses: actions/setup-node@v4
+      # Pinned by commit hash; the comment after the hash names the version it is.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.23.0
           cache: "pnpm"
@@ -151,19 +152,19 @@ jobs:
       contents: read
 
     steps:
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
-      - uses: actions/checkout@v4
+      # Pinned by commit hash; the comment after the hash names the version it is.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: The tag is on a commit of the default branch
         run: scripts/tag-on-default-branch.sh
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
-      - uses: pnpm/action-setup@v3
+      # Pinned by commit hash; the comment after the hash names the version it is.
+      - uses: pnpm/action-setup@a3252b78c470c02df07e9d59298aecedc3ccdd6d # v3.0.0
         with:
           version: 9
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
-      - uses: actions/setup-node@v4
+      # Pinned by commit hash; the comment after the hash names the version it is.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.23.0
       - name: Which module the tag names
@@ -178,9 +179,9 @@ jobs:
         env:
           FOLDER: ${{ steps.module.outputs.folder }}
         run: scripts/check-module.sh "$FOLDER"
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
+      # Pinned by commit hash; the comment after the hash names the version it is.
       - name: Upload the files the verify job made, with their sha256s
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: checked
           path: |
@@ -195,7 +196,7 @@ jobs:
     if: github.ref_type == 'tag'
     timeout-minutes: 30
     runs-on: ubuntu-latest
-    # Three actions fetched by tag, then git, Node and this repository's scripts; no package is installed, no installer and no listen-fire run, and no cache restored, so no code but the commit's can change what it sees.
+    # Three actions pinned by commit hash, then git, Node and this repository's scripts; no package is installed, no installer and no listen-fire run, and no cache restored, so no code but the commit's can change what it sees.
     permissions:
       contents: read
     outputs:
@@ -204,15 +205,15 @@ jobs:
       npm_sha512: ${{ steps.handed.outputs.npm_sha512 }}
 
     steps:
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
-      - uses: actions/checkout@v4
+      # Pinned by commit hash; the comment after the hash names the version it is.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: The tag is on a commit of the default branch
         run: scripts/tag-on-default-branch.sh
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
-      - uses: actions/setup-node@v4
+      # Pinned by commit hash; the comment after the hash names the version it is.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.23.0
       - name: Which module the tag names
@@ -223,9 +224,9 @@ jobs:
           echo "folder=$folder" >> "$GITHUB_OUTPUT"
           echo "component=$folder/$component" >> "$GITHUB_OUTPUT"
       # To a folder outside the checkout: the artifact is the verify job's, which ran code not from the commit, so nothing in it may land where this job reads code or configuration.
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
+      # Pinned by commit hash; the comment after the hash names the version it is.
       - name: Download the files the verify job made
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: checked
           path: ${{ runner.temp }}/checked
@@ -269,21 +270,21 @@ jobs:
       packages: write
 
     steps:
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
-      - uses: actions/checkout@v4
+      # Pinned by commit hash; the comment after the hash names the version it is.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: The tag is on a commit of the default branch
         run: scripts/tag-on-default-branch.sh
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
-      - uses: actions/setup-node@v4
+      # Pinned by commit hash; the comment after the hash names the version it is.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.23.0
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
+      # Pinned by commit hash; the comment after the hash names the version it is.
       # To a folder outside the checkout: the artifact is the verify job's, which ran code not from the commit, so nothing in it may land where this job reads code or configuration.
       - name: Download the files the verify job made
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: checked
           path: ${{ runner.temp }}/checked
@@ -326,23 +327,23 @@ jobs:
       npm_config_ignore_scripts: "true"
 
     steps:
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
-      - uses: actions/checkout@v4
+      # Pinned by commit hash; the comment after the hash names the version it is.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: The tag is on a commit of the default branch
         run: scripts/tag-on-default-branch.sh
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
-      - uses: actions/setup-node@v4
+      # Pinned by commit hash; the comment after the hash names the version it is.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.23.0
           registry-url: "https://registry.npmjs.org"
       # `npm stage` needs npm 11.15.0 or later: the script refuses by name an older npm. This job installs no package, so it does not install a newer npm.
-      # Pinned by tag; pinning by commit hash is the owner's step on first push.
+      # Pinned by commit hash; the comment after the hash names the version it is.
       # To a folder outside the checkout: the artifact is the verify job's, which ran code not from the commit, so nothing in it may land where this job reads code or configuration.
       - name: Download the files the verify job made
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: checked
           path: ${{ runner.temp }}/checked

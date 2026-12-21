@@ -387,7 +387,7 @@ test('the publish job holds the npm right and no registry right, runs no install
   assert.equal(download.with.name, 'checked');
 });
 
-test('the judge job runs three actions fetched by tag, then git, Node and the committed scripts; it installs no package, restores no cache and holds no secret', () => {
+test('the judge job runs three actions pinned by commit hash, then git, Node and the committed scripts; it installs no package, restores no cache and holds no secret', () => {
   const { jobs } = workflow();
   const judgeJob = jobs.judge;
   assert.deepEqual(usesOf(judgeJob), ['actions/checkout', 'actions/setup-node', 'actions/download-artifact']);
