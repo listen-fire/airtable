@@ -31,7 +31,7 @@ From the root folder:
 corepack pnpm check modules/airtable
 ```
 
-The check installs the packages `pnpm-lock.yaml` lists, type-checks the module and runs its unit tests. It builds the npm package and the WebAssembly file, and checks the npm package as npm would receive it. Then it runs a publish dry run with the newest listen-fire, and `listen-fire modules test` with each of the two releases below.
+The check installs the packages `pnpm-lock.yaml` lists. Only the install scripts of the packages the root `package.json` names in `pnpm.onlyBuiltDependencies` run, and no other package's does; it names none, so no package's install script runs. The check type-checks the module and runs its unit tests. It builds the npm package and the WebAssembly file, and checks the npm package as npm would receive it. Then it runs a publish dry run with the newest listen-fire, and `listen-fire modules test` with each of the two releases below.
 
 The check installs each listen-fire release it needs into `.programs/`. To check with a listen-fire you built yourself, such as one built from listen-fire's own repository, name it in `LF_PROGRAMS`. The check then uses it in place of both releases:
 
@@ -58,7 +58,7 @@ LF_PROGRAMS=<checkout>/target/debug/listen-fire scripts/against-local-engine.sh 
 
 It packs listen-fire's packages from your checkout into the empty folder and installs them in a copy of this repository. It runs every check on Airtable, loads its npm package in Node, publishes it to a fake registry, and adds it by its address to a new project, all with the listen-fire that `LF_PROGRAMS` names.
 
-The script publishes to the fake registry by setting `LF_PUBLISH_TO`. When it is set, `scripts/publish-module.sh` publishes to that address instead of `publishTo`, and says so on stderr before it sends anything. Use it the same way to publish to a registry of your own while you try the scripts. GitHub Actions refuses it: if a shell of yours still exports `LF_PUBLISH_TO`, unset it before you publish for real. It fetches nothing, so every other package must already be on your machine, in pnpm's store and its cache.
+The script publishes to the fake registry by setting `LF_PUBLISH_TO`. When it is set, `scripts/push-component.sh` pushes to that address instead of `publishTo`, and says so on stderr before it sends anything. Use it the same way to publish to a registry of your own while you try the scripts. GitHub Actions refuses it: if a shell of yours still exports `LF_PUBLISH_TO`, unset it before you publish for real. It fetches nothing, so every other package must already be on your machine, in pnpm's store and its cache.
 
 ## Send a change
 
@@ -66,15 +66,27 @@ A fix is a pull request to this repository. When you open a pull request, GitHub
 
 ## Releases
 
-A maintainer releases a module. They raise `version` in its `package.json`, merge that into `main`, and push a tag on that commit named after the folder and the version, such as `airtable-v0.14.1`. Pushing the tag runs the check again. If it passes, the publish waits until a maintainer approves it on GitHub. Then the WebAssembly file is published to `ghcr.io/listen-fire/modules/airtable` and the npm package is uploaded to npm. The npm package waits there until a maintainer approves it on npmjs.com.
+A maintainer releases a module. They raise `version` in its `package.json`, merge that into `main`, and push a tag on that commit named after the folder and the version, such as `airtable-v0.14.1`. Pushing the tag runs `.github/workflows/publish.yml`, five jobs in order:
 
-The file published is the file the check tested.
+- **test** installs the packages (only the install scripts of the packages the root `package.json` names in `pnpm.onlyBuiltDependencies` run; the template names none), type-checks the module and runs its unit tests. It can publish nothing and hands nothing on.
+- **verify** can publish nothing and holds no secret. From its own fresh checkout it runs the whole check, which builds the WebAssembly file and the npm package. The build runs the module's own build dependencies, such as the TypeScript compiler, esbuild and componentize-qjs, so they shape what is published. The check installs listen-fire with its installer. It uploads exactly the WebAssembly file, the npm package and their sha256 record, and hands on no checksum and no verdict.
+- **judge** can read the repository and nothing else. It runs three actions fetched by tag (`actions/checkout@v4`, `actions/setup-node@v4`, which downloads Node itself, and `actions/download-artifact@v4`), then git, Node and this repository's scripts; it installs no package, runs no installer, installs no listen-fire and restores no cache. From its own fresh checkout it downloads verify's files to a folder outside the checkout, and `scripts/take-handed-files.mjs` takes exactly the files it expects (anything else is refused by name). Then `scripts/judge-packed.mjs --component` reads the npm package without unpacking it. It refuses the package unless each file in it is a file of the module at the tagged commit with the same bytes, the repository's `LICENSE`, or part of the build, its `package.json` is the committed one but for the fields `pnpm pack` moves out of `publishConfig`, and the WebAssembly file in it is the one verify uploaded. It hands on the sha512 of each file. The judge does not cover the built files: the WebAssembly file and anything under `dist/` are the word of the verify job that built them.
+- **push-component** can read the repository and write its packages, and nothing else: it cannot get an npm token, and it does not wait for an approval. It takes the WebAssembly file from verify's download as judge does, and stops unless its sha512 is the one judge handed on. Then `scripts/push-component.sh` installs listen-fire with its installer, publishes the file to `ghcr.io/listen-fire/modules/airtable`, and prints the line for the modules list. This is the one job that downloads listen-fire's installer and runs the program it installs.
+- **publish** starts once judge and push-component have passed. It waits until a maintainer approves it on GitHub, if the owner gave the `release` environment required reviewers. It takes verify's files as judge does, works out the sha512 of each, and stops unless each is the one judge handed on. Then `scripts/publish-module.sh` uploads the npm package to npm, where it waits until a maintainer approves it on npmjs.com. This job installs no package and runs no installer: it runs three actions fetched by tag (`actions/checkout@v4`, `actions/setup-node@v4`, which downloads Node itself with the npm it bundles, and `actions/download-artifact@v4`), then git, Node, npm and this repository's scripts.
+
+listen-fire is fetched by version tag, in verify and push-component; this repository keeps no checksum of its installer.
+
+If a run pushed the WebAssembly file and then failed on npm, re-run its failed jobs. The rerun keeps verify's files and judge's checksums. A rerun of push-component finds the same file in the registry and passes, and publish then uploads the npm package. Once the run's files have expired, run the workflow by hand from the tag with `npm_only` checked: push-component is skipped, and npm gets a second build of the same source.
+
+The files published are the files the verify job built and the judge job checked.
 
 A published version is never replaced. To change a module after its release, release a new version.
 
+To try the release workflow's own commands without a release, run `node --test 'test/*.test.mjs'` from the root folder. It needs only Node and git. It runs the push-component and publish jobs' commands against stand-in programs, and the verify job's reading of the npm package against packages it writes itself.
+
 ## Get a release listed
 
-A release is addable by name only when the modules list records it. The publish prints the line to add as soon as the registry holds the release, and again as its last lines. A rerun that finds the release already published prints it too. The log of the publish job on GitHub holds it:
+A release is addable by name only when the modules list records it. The push prints the line to add as soon as the registry holds the release. A rerun that finds the release already pushed prints it too, and a release by hand (`scripts/publish-module.sh`) prints it again as its last lines. The log of the push-component job on GitHub holds it:
 
 ```
 "0.14.1": "sha256:<checksum of the release>"

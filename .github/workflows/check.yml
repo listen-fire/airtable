@@ -6,7 +6,9 @@ name: check
 # a script, the root package files) checks every module in modules/. Nothing
 # here reads a secret. The last job, "modules checked", passes only when the
 # check of each touched module passed, or when the change touched no module:
-# it is the one check a branch rule requires.
+# it is the one check a branch rule requires. Its first job also runs the
+# template's own tests (test/ and scripts/move-module.test.mjs), with Node and
+# git only; a module's repository written from this template has neither file.
 on:
   pull_request:
   push:
@@ -36,6 +38,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.23.0
+      # The template's own tests (the release workflow run against stand ins, and the move script). They need only Node and git.
+      # A module's repository written from this template carries neither, so there the steps are skipped.
+      - name: The template's own tests
+        if: hashFiles('test/*.test.mjs') != ''
+        run: node --test 'test/*.test.mjs'
+      - name: The move script's tests
+        if: hashFiles('scripts/move-module.test.mjs') != ''
+        run: node --test scripts/move-module.test.mjs
       - id: touched
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
