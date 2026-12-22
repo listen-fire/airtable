@@ -1,5 +1,5 @@
 {
-  "name": "listen-fire-modules",
+  "name": "listen-fire-module-airtable",
   "private": true,
   "license": "Apache-2.0",
   "description": "listen-fire's modules, each a WebAssembly component a project adds with listen-fire add.",
