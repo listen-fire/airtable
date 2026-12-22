@@ -1,6 +1,6 @@
 {
-  "newest": "<release>",
-  "tooling": "<release>",
+  "newest": "0.18.0",
+  "tooling": "0.18.0",
   "minors": {
     "0": "0.12.0",
     "1": "0.12.2",
