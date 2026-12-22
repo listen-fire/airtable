@@ -1,5 +1,79 @@
 # @listen-fire/airtable
 
+## 0.16.0
+
+### Minor Changes
+
+- dcdc56f: Six numbers of the Airtable module are now settings, with today's number as the default: `webhook_pages` (1000 pages of a webhook's changes a ping reads), `retry_attempts` (5) and `retry_budget_seconds` (45) for how a failed request is tried again, and `schema_cache_seconds` (600), `schema_reread_seconds` (60) and `schema_evidence_reread_seconds` (30) for how long base and table names are kept. A value outside its range fails by the setting's name. Give them at connect with `--setting`.
+
+### Patch Changes
+
+- Updated dependencies [6b52705]
+- Updated dependencies [15e4f77]
+- Updated dependencies [b5ab3de]
+- Updated dependencies [ea5c7cc]
+- Updated dependencies [9fd77df]
+- Updated dependencies [285d77f]
+- Updated dependencies [1e579b2]
+- Updated dependencies [ea63f98]
+- Updated dependencies [f91b3b3]
+- Updated dependencies [00369b7]
+- Updated dependencies [5c8bef7]
+- Updated dependencies [12d310e]
+- Updated dependencies [bdf5112]
+- Updated dependencies [4f0cd51]
+- Updated dependencies [3a51c8b]
+- Updated dependencies [585ff7e]
+- Updated dependencies [86c3563]
+  - @listen-fire/module-kit@0.18.0
+- dde1d33: A walk from a system's root whose filter listen-fire applies itself reads the whole collection on every run. The check warns on one (`MOV_HOP_FILTER_ENGINE`) where the module says the collection holds 10,000 records or more, or does not say how many, for every module, including one that declares no abilities. A module says it with `expectedRecords` on the collection's entry point, and a rough order of magnitude is enough; the catalog snapshot carries it on the collection and stays at contract version 3. Slack states about 1,000 channels and 1,000 users, so a walk over either is not warned. Affinity states 100,000 organizations and 100,000 persons, so a walk over either is. Affinity's opportunities, reminders and list entries, and Airtable's bases and tables, are stated small; an Airtable table's rows state no size. The handbook's traversal chapter says when the check warns.
+- 5f367c4: A record comes with the fields the program reads. The request for a step's records (`getRelated`, `iterateRelatedPage`) may carry `fields`, and each record answered may carry their values in `fields`; the engine reads a value that came with a record and calls `getFieldValue` only for one that did not. The kit's `relatedWithFields` builds such a record. Airtable sends every named field; Slack sends the fields it holds and leaves out the three that ask Slack. Within adapter protocol version 2, additive: a module that ignores the member works as before.
+- Updated dependencies [a8f72ad]
+- Updated dependencies [3486df5]
+- Updated dependencies [dcfea4c]
+- Updated dependencies [da15b56]
+- Updated dependencies [338280c]
+- Updated dependencies [f620748]
+- Updated dependencies [5f367c4]
+  - @listen-fire/module-kit@0.17.0
+
+## 0.15.1
+
+### Patch Changes
+
+- 9c6145f: A write of a select option the field lacks is refused as `UnknownOption { Field, Option }`, a refusal each table's record type declares, so a program may handle it with `else (why) { … }`. The handbook section shows it. The core floor is 0.17.1: its catalog holds `refusals`, which a 0.17.0 core refuses, and its section shows `else (why)`.
+
+## 0.15.0
+
+### Minor Changes
+
+- ab76c34: Airtable ships as a WebAssembly component too: the package carries `dist/airtable.wasm` and declares it, with the one host it reaches, in its `lf` block (`component`, `reaches: ["api.airtable.com"]`). `listen-fire connect` installs it as that component, and an embedder's Node loads the same file. It needs this release of `@listen-fire/module-kit`, whose `adapter_protocol` it imports. Accepts Node 24.
+
+### Patch Changes
+
+- d27b247: A list field made after the module last read a table's fields (a new multiple select, link or attachment field) arrives as an empty list, not absent, on a row that holds any cell the kept fields cannot name, on a row of a table they lack, and on a delivery whose cells name a field they lack: the module reads the base's tables again first. A program checked in 0.17 cannot test a list field for absence, so it relied on this. A new list field that is empty on every row answered leaves no trace, and stays absent until the kept fields are read again (at most ten minutes later; a minute for a delivery).
+- b31f04c: When Airtable answers a create, an update or a delete with a server error, the run says the write may have been applied, and `listen-fire runs rerun` refuses it unless you add `--force`. Run as a WebAssembly component, the run used to fail with `not an object` and did not say whether the record was made; run from Node it already said so. Airtable has no way to make a repeated write safe, so the write is not sent again. A write Airtable turned down (a 4xx such as 422), or one the host refused to send, now says it was not applied, so a rerun is allowed. A write Airtable took but whose answer could not be read says it may have been applied. The fault was in module-kit's shared retry helper: when it read a failed answer in a module built as a WebAssembly component, it failed with a type error. Every module built that way that uses the helper now says the true outcome too.
+- e228da3: **Behaviour changed (patch, by the owner's decision):** `retryingFetch` no longer sends a write again after a server error or a lost connection by default. This holds for every write: creates, updates and deletes. It resends a write only when the vendor answered "slow down" (429), when the connection was never made, or when the request carries the module's declared repeat header. Otherwise it stops with `WriteMayHaveAppliedError`, which keeps the vendor's answer in its message and its status as a field. A passing 503 on a write used to be sent again; it now fails the run, saying the write may have been applied. Why: resending a write after a server error could apply it twice. A module that passes its own `mayRetry` is unchanged.
+  
+  A write whose retries are spent says "not applied" only if no attempt could have reached the vendor.
+  
+  - GitHub: the same resend decisions as before. The error's code and text change.
+  - Attio: a server error or a lost connection stops a write at once. Queries sent as POST are still sent again. A create or update that fails after its first request was applied says the write may have been applied.
+  - Airtable: as Attio. Its write errors name Airtable again.
+- ab76c34: Needs Node 24.20 or later: `engines.node` is `>=24.20.0 <25` (it was `>=22.23.4 <23`). The toolchain and its tests run on Node 24 only (the core's CHANGELOG, under its next patch).
+- 72e3623: The package asks for zod 4.6.7, the version this repository already ran, where it asked for 4.1.12. An installed package no longer pulls in the older zod, and the types it ships (built against 4.6.7) type-check against the zod it installs.
+- Updated dependencies [b31f04c]
+- Updated dependencies [2e401e5]
+- Updated dependencies [dd1d98e]
+- Updated dependencies [9293add]
+- Updated dependencies [626f59e]
+- Updated dependencies [e228da3]
+- Updated dependencies [b1784b5]
+- Updated dependencies [ab76c34]
+- Updated dependencies [ab76c34]
+- Updated dependencies [72e3623]
+  - @listen-fire/module-kit@0.16.0
+
 ## 0.14.0
 
 ### Minor Changes
