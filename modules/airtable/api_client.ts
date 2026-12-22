@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { CredentialRefusedError } from '@listen-fire/module-kit/adapter_protocol';
 import { RetriesExhaustedError, isPolicyRefusal, isRead, retryingFetch, type RetryFetchOptions } from '@listen-fire/module-kit/retry_fetch';
-import { WriteMayHaveAppliedError, WriteNotAppliedError } from '@listen-fire/module-kit/write_outcome';
+import { WriteMayHaveAppliedError, WriteNotAppliedError, WriteRefusedError } from '@listen-fire/module-kit/write_outcome';
 
 import { logger } from '@listen-fire/engine/public/log';
 import { Queue } from '@listen-fire/engine/public/queue';
+
+import { DEFAULT_AIRTABLE_SETTINGS, type AirtableSettings } from './settings';
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -24,11 +26,9 @@ async function parseJsonResponse(response: Response, serviceName: string): Promi
 // an open-ended wait. Airtable documents a 30 s penalty after a 429; the
 // budget holds one of those.
 const RETRY = {
-  attempts: 5,
   baseDelayMs: 1 * SECOND,
   maxDelayMs: 8 * SECOND,
   rateLimitWaitMs: 30 * SECOND,
-  budgetMs: 45 * SECOND,
 } as const;
 
 /** Airtable answered with a status sending the request again cannot change
@@ -41,6 +41,58 @@ export class AirtableRequestError extends Error {
     super(message);
     this.name = 'AirtableRequestError';
   }
+}
+
+/** Airtable's refusal of a select value that is none of the field's choices
+ *  (`typecast` is not set, so it will not make one). Only the client's record
+ *  writes know which table it was for, so they turn it into a refusal. */
+const UNKNOWN_SELECT_OPTION = 'INVALID_MULTIPLE_CHOICE_OPTIONS';
+
+class UnknownSelectOptionAnswer extends WriteNotAppliedError {
+  constructor(
+    message: string,
+    readonly airtableMessage: string,
+    options: { status: number },
+  ) {
+    super(message, options);
+  }
+}
+
+/** The kind of the refusal a write with an unknown select option is turned into; the type declares it (`schema_catalog.ts`). */
+export const UNKNOWN_OPTION_KIND = 'UnknownOption';
+
+const errorAnswerParser = z.object({ error: z.object({ type: z.unknown().optional(), message: z.unknown().optional() }).optional() });
+
+function unknownSelectOptionMessage(body: string): string | undefined {
+  let answered: unknown;
+  try {
+    answered = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  const parsed = errorAnswerParser.safeParse(answered);
+  if (!parsed.success || parsed.data.error?.type !== UNKNOWN_SELECT_OPTION) return undefined;
+  const { message } = parsed.data.error;
+  return typeof message === 'string' ? message : '';
+}
+
+const selectOptionsParser = z.object({ choices: z.array(z.object({ name: z.unknown().optional() })) });
+
+/** The first select field of `fields` whose written value is none of the
+ *  field's choices, and that value: worked out from the table's schema, never
+ *  from the words of Airtable's message. */
+function unknownSelectOption(table: { fields: readonly { id: string; name: string; type?: string; options?: unknown }[] }, fields: Record<string, unknown>): { Field: string; Option: string } | undefined {
+  for (const [key, value] of Object.entries(fields)) {
+    const meta = table.fields.find((f) => f.id === key || f.name === key);
+    if (meta?.type !== 'singleSelect' && meta?.type !== 'multipleSelects') continue;
+    const options = selectOptionsParser.safeParse(meta.options);
+    if (!options.success) continue;
+    const names = new Set(options.data.choices.map((c) => c.name));
+    const written = Array.isArray(value) ? value : [value];
+    const option = written.find((w): w is string => typeof w === 'string' && !names.has(w));
+    if (option !== undefined) return { Field: meta.name, Option: option };
+  }
+  return undefined;
 }
 
 async function bodyText(response: Response): Promise<string> {
@@ -258,6 +310,8 @@ export interface AirtableTokens {
 }
 
 class AirtableAPIClient {
+  /** The install's numbers: the catalog and the webhook drain read theirs from the client they are given. */
+  readonly settings: AirtableSettings;
   private readonly tokens: AirtableTokens;
   private baseUrl: string;
   private readonly fetchImpl: typeof fetch;
@@ -267,11 +321,14 @@ class AirtableAPIClient {
   private refreshPromise: Promise<void> | null = null;
   private refreshedAt: Date | null = null;
 
-  constructor(input: { tokens: AirtableTokens; baseUrl?: string; fetch?: typeof fetch; retry?: Pick<RetryFetchOptions, 'sleep' | 'random'> }) {
+  constructor(input: { tokens: AirtableTokens; baseUrl?: string; fetch?: typeof fetch; retry?: Pick<RetryFetchOptions, 'sleep' | 'random'>; settings?: AirtableSettings }) {
+    this.settings = input.settings ?? DEFAULT_AIRTABLE_SETTINGS;
     this.tokens = input.tokens;
     this.baseUrl = input.baseUrl ?? 'https://api.airtable.com';
     this.fetchImpl = retryingFetch(input.fetch ?? fetch, {
       ...RETRY,
+      attempts: this.settings.retryAttempts,
+      budgetMs: this.settings.retryBudgetSeconds * SECOND,
       ...input.retry,
       onRetry: ({ attempt, of, waitMs, because }) => logger.info(`Retrying Airtable request in ${waitMs / SECOND}s (attempt ${attempt} of ${of}): ${because}`),
     });
@@ -348,7 +405,8 @@ class AirtableAPIClient {
       } catch (e) {
         // The cause keeps a write error's code: the protocol looks for it down the cause chain.
         if (e instanceof RetriesExhaustedError || e instanceof WriteNotAppliedError || e instanceof WriteMayHaveAppliedError) {
-          throw new Error(`Airtable ${method} ${url.pathname} failed: ${e.message}`, { cause: e });
+          const raise = e instanceof RetriesExhaustedError ? ' (raise the settings retry_attempts and retry_budget_seconds)' : '';
+          throw new Error(`Airtable ${method} ${url.pathname} failed: ${e.message}${raise}`, { cause: e });
         }
         // The host refused to send it, so Airtable never saw it.
         if (write && isPolicyRefusal(e)) {
@@ -376,10 +434,15 @@ class AirtableAPIClient {
       }
       if (response.status >= 400) {
         logger.info({ status: response.status, refreshedAt: this.refreshedAt });
-        const message = `Airtable answered HTTP ${response.status} (${response.statusText}) to ${method} ${url.pathname}: ${await bodyText(response)}`;
+        const answered = await response.text().catch(() => '');
+        const message = `Airtable answered HTTP ${response.status} (${response.statusText}) to ${method} ${url.pathname}: ${answered.slice(0, 300)}`;
         if (!write) throw new AirtableRequestError(response.status, message);
         // Airtable checks a write whole before it changes anything, so a refusal (4xx) applied none of it; the
         // retry helper has already stopped any transient answer, which leaves only a status that does not say.
+        if (response.status === 422) {
+          const airtableMessage = unknownSelectOptionMessage(answered);
+          if (airtableMessage !== undefined) throw new UnknownSelectOptionAnswer(`${message}; the write was not applied`, airtableMessage, { status: response.status });
+        }
         if (response.status < 500) throw new WriteNotAppliedError(`${message}; the write was not applied`, { status: response.status });
         throw new WriteMayHaveAppliedError(`${message}; the write may have been applied`, { status: response.status });
       }
@@ -433,12 +496,29 @@ class AirtableAPIClient {
     tableId: string;
     fields: Record<string, unknown>;
   }) {
-    return this.fetch({
-      route: `/v0/${baseId}/${tableId}`,
-      method: 'POST',
-      body: { fields },
-      responseValidator: recordResponseParser,
-    });
+    return this.refusingUnknownOption({ baseId, tableId, fields }, () =>
+      this.fetch({
+        route: `/v0/${baseId}/${tableId}`,
+        method: 'POST',
+        body: { fields },
+        responseValidator: recordResponseParser,
+      }),
+    );
+  }
+
+  /** Turns Airtable's refusal of an unknown select option into a refusal a
+   *  program may handle, when the table's schema says which field and option
+   *  it was; otherwise the write stays a plain write that was not applied. */
+  private async refusingUnknownOption<T>(write: { baseId: string; tableId: string; fields: Record<string, unknown> }, send: () => Promise<T>): Promise<T> {
+    try {
+      return await send();
+    } catch (e) {
+      if (!(e instanceof UnknownSelectOptionAnswer)) throw e;
+      const table = (await this.listTables({ baseId: write.baseId }).catch(() => [])).find((t) => t.id === write.tableId);
+      const found = table === undefined ? undefined : unknownSelectOption(table, write.fields);
+      if (found === undefined) throw e;
+      throw new WriteRefusedError({ kind: UNKNOWN_OPTION_KIND, message: e.airtableMessage || e.message, fields: found }, { cause: e, status: e.status });
+    }
   }
 
   async updateRecord({
@@ -452,12 +532,14 @@ class AirtableAPIClient {
     recordId: string;
     fields: Record<string, unknown>;
   }) {
-    return this.fetch({
-      route: `/v0/${baseId}/${tableId}/${recordId}`,
-      method: 'PATCH',
-      body: { fields },
-      responseValidator: recordResponseParser,
-    });
+    return this.refusingUnknownOption({ baseId, tableId, fields }, () =>
+      this.fetch({
+        route: `/v0/${baseId}/${tableId}/${recordId}`,
+        method: 'PATCH',
+        body: { fields },
+        responseValidator: recordResponseParser,
+      }),
+    );
   }
 
   async getRecord({
