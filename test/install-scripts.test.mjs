@@ -23,8 +23,17 @@ test('no pnpm install of this repository passes --ignore-scripts', () => {
   assert.deepEqual(offenders, []);
 });
 
+// The move writes each package with the reason its install script runs: "name (reason); name (reason)." or "none.".
 test('publish.yml says, on its one line for it, the packages the root package.json names (the move rewrites that line for each module)', () => {
   const list = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).pnpm.onlyBuiltDependencies;
   const lines = fs.readFileSync(path.join(root, '.github/workflows/publish.yml'), 'utf8').split('\n').filter((line) => line.startsWith('# The packages it names: '));
-  assert.deepEqual(lines, [`# The packages it names: ${list.length === 0 ? 'none' : list.join(', ')}.`]);
+  assert.equal(lines.length, 1);
+  const said = lines[0].slice('# The packages it names: '.length);
+  assert.ok(said.endsWith('.'), 'the line ends with a full stop');
+  const names = said === 'none.' ? [] : said.slice(0, -1).split('; ').map((each) => {
+    const named = /^(\S+) \((.+)\)$/.exec(each);
+    assert.ok(named, `"${each}" is a package name and, in brackets, why its install script runs`);
+    return named[1];
+  });
+  assert.deepEqual(names, list);
 });
