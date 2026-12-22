@@ -1,5 +1,5 @@
 {
-  "takenFrom": "the root package.json of listen-fire at 7e843001f6bcc8640f3bcb98e529ac106429fb0e",
+  "takenFrom": "the root package.json of listen-fire at de86a682426008280c4737bf265fb713f13c80c4",
   "overrides": {
     "@grpc/grpc-js@>=1.0.0 <1.14.5": "^1.14.5",
     "@modelcontextprotocol/sdk@>=1.0.0 <1.32.0": "^1.32.0",
