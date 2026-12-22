@@ -10,7 +10,7 @@ name: publish
 # module and runs its unit tests. Only the install scripts of the packages the
 # root package.json names in pnpm.onlyBuiltDependencies run, and no other
 # package's.
-# The packages it names: none.
+# The packages it names: better-sqlite3 (the test fake keeps its state in SQLite, and its native part is built by the package's install script).
 # It holds no right to publish and no secret, and hands nothing on.
 #
 # verify: holds no right to publish and no secret, and takes no file from the
